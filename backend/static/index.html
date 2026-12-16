@@ -441,15 +441,46 @@ async function send(text){const m=text.trim();if(!m||S.busy)return;S.busy=true;a
  catch(e){clearInterval(pollT);clearInterval(clock);bub.innerHTML='I couldn’t complete that: '+esc(e.message);$('mind-pill').textContent='error'}
  S.busy=false}
 function autosize(){const t=$('chat-input');t.style.height='auto';t.style.height=Math.min(120,t.scrollHeight)+'px'}
-let rec=null;const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-$('voice').onclick=()=>{if(!SR)return toast('Voice input is not supported in this browser',true);if(rec){rec.stop();return}rec=new SR();rec.lang='en-US';rec.onstart=()=>$('voice').classList.add('on');rec.onresult=e=>send(e.results[0][0].transcript);rec.onend=()=>{rec=null;$('voice').classList.remove('on')};rec.start()};
+$('voice').onclick=async()=>{if(HF.on)return toast('Hands-free is on: say "Hey Cheery …"');
+ if(MIC.running){MIC.stop();$('voice').classList.remove('on');HF.st('');return}
+ $('voice').classList.add('on');MIC.gate=null;MIC.onready=()=>HF.st('🎙 Speak your request now…');MIC.onhear=()=>HF.st('🗣 Hearing you…');MIC.onshort=null;
+ try{HF.st('🎙 Starting microphone…');await MIC.start(async wav=>{MIC.stop();$('voice').classList.remove('on');HF.st('📝 Transcribing…');
+  try{const t=await transcribe(wav);HF.st('');if(!t)return toast('I did not catch that',true);const r=HF.findWake(t);send(r&&r.length>3?r:t)}catch(e){HF.st('Voice failed: '+e.message,true)}})}
+ catch(e){$('voice').classList.remove('on');HF.st(micErr(e),true)}};
+
+/* ---------- microphone engine: record on speech, stop on silence, send WAV to NVIDIA for transcription ---------- */
+const MIC={ctx:null,stream:null,node:null,src:null,running:false,onseg:null,gate:null,buf:[],pre:[],cal:[],noise:.01,speaking:false,quiet:0,len:0,voice:0,
+ async start(onseg){if(MIC.running)return;MIC.onseg=onseg;
+  const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,channelCount:1}});
+  const ctx=new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();
+  const src=ctx.createMediaStreamSource(stream),node=ctx.createScriptProcessor(4096,1,1);
+  Object.assign(MIC,{ctx,stream,src,node,running:true,buf:[],pre:[],cal:[],speaking:false,quiet:0,len:0,voice:0});
+  node.onaudioprocess=e=>MIC.proc(new Float32Array(e.inputBuffer.getChannelData(0)));src.connect(node);node.connect(ctx.destination)},
+ stop(){if(!MIC.running)return;MIC.running=false;try{MIC.node.disconnect();MIC.src.disconnect();MIC.stream.getTracks().forEach(t=>t.stop());MIC.ctx.close()}catch{}},
+ proc(x){if(!MIC.running)return;if(MIC.gate&&MIC.gate()){MIC.buf=[];MIC.pre=[];MIC.speaking=false;MIC.quiet=0;MIC.len=0;MIC.voice=0;return}
+  let sum=0;for(let i=0;i<x.length;i++)sum+=x[i]*x[i];const rms=Math.sqrt(sum/x.length),dur=x.length/MIC.ctx.sampleRate;
+  if(MIC.cal.length<6){MIC.cal.push(rms);MIC.noise=Math.max(.006,MIC.cal.reduce((a,b)=>a+b,0)/MIC.cal.length);if(MIC.cal.length===6)MIC.onready&&MIC.onready();return}
+  const thr=Math.max(.018,MIC.noise*3.5);
+  if(rms>thr){if(!MIC.speaking){MIC.speaking=true;MIC.buf=[...MIC.pre];MIC.len=0;MIC.voice=0;MIC.onhear&&MIC.onhear()}MIC.buf.push(x);MIC.quiet=0;MIC.len+=dur;MIC.voice+=dur}
+  else if(MIC.speaking){MIC.buf.push(x);MIC.quiet+=dur;MIC.len+=dur}
+  else{MIC.pre.push(x);if(MIC.pre.length>3)MIC.pre.shift();MIC.noise=MIC.noise*.95+rms*.05}
+  if(MIC.speaking&&(MIC.quiet>1.0||MIC.len>14)){const buf=MIC.buf,v=MIC.voice;MIC.buf=[];MIC.speaking=false;MIC.quiet=0;MIC.len=0;MIC.voice=0;
+   if(v>=.45)MIC.onseg(MIC.wav(buf));else MIC.onshort&&MIC.onshort()}},
+ wav(chunks){const n=chunks.reduce((a,c)=>a+c.length,0),all=new Float32Array(n);let o=0;chunks.forEach(c=>{all.set(c,o);o+=c.length});
+  const ratio=MIC.ctx.sampleRate/16000,m=Math.floor(n/ratio),pcm=new Int16Array(m);
+  for(let i=0;i<m;i++){let a=Math.floor(i*ratio),b=Math.min(n,Math.floor((i+1)*ratio)),t=0;for(let j=a;j<b;j++)t+=all[j];const v=Math.max(-1,Math.min(1,t/Math.max(1,b-a)));pcm[i]=v<0?v*32768:v*32767}
+  const buf=new ArrayBuffer(44+m*2),dv=new DataView(buf),w=(p,s)=>[...s].forEach((c,i)=>dv.setUint8(p+i,c.charCodeAt(0)));
+  w(0,'RIFF');dv.setUint32(4,36+m*2,true);w(8,'WAVEfmt ');dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);dv.setUint32(24,16000,true);dv.setUint32(28,32000,true);dv.setUint16(32,2,true);dv.setUint16(34,16,true);w(36,'data');dv.setUint32(40,m*2,true);
+  new Int16Array(buf,44).set(pcm);return new Blob([buf],{type:'audio/wav'})}};
+async function transcribe(wav){const r=await fetch('/agent/transcribe',{method:'POST',headers:{'Authorization':'Bearer '+$('user').value,'Content-Type':'audio/wav'},body:wav});let j={};try{j=await r.json()}catch{}if(!r.ok)throw new Error(j.message||`Transcription failed (${r.status})`);const t=(j.text||'').trim();return t.toLowerCase().replace(/[^a-z ]/g,' ').split(/\s+/).filter(Boolean).every(w=>/^(m+|mm+|hm+|hmm+|mhm|um+|uh+|ah+|oh+|eh+|huh|ha)$/.test(w))?'':t}
+const micErr=e=>e&&e.name==='NotAllowedError'?'Microphone is blocked. Click the lock icon in the address bar, allow the microphone for this site, then try again.':e&&e.name==='NotFoundError'?'No microphone found. Check System Settings > Sound > Input.':(e&&e.message)||'Microphone error';
 
 /* ---------- "Hey Cheery" hands-free mode ---------- */
 const HF={on:false,armed:0,rec:null,speaking:false,
  wake:/\b(?:hey|hay|hi|hello|okay|ok|a)[ ,]+(?:ch|sh|j)[aei]+[ae]?r+[aeiy]*\b[ ,.!?]*/i,
  say(text){if(!window.speechSynthesis)return;const t=String(text).replace(/https?:\/\/\S+/g,'the link shown on screen').replace(/[*_`#>]/g,'').replace(/\s+/g,' ').trim();
-  speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);const vv=VOICE.pick();if(vv){u.voice=vv;u.lang=vv.lang}else u.lang='en-US';u.rate=VOICE.rate;HF.speaking=true;try{HF.rec&&HF.rec.stop()}catch{}
-  u.onend=u.onerror=()=>{HF.speaking=false;if(HF.on)HF.listen()};speechSynthesis.speak(u)},
+  speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);const vv=VOICE.pick();if(vv){u.voice=vv;u.lang=vv.lang}else u.lang='en-US';u.rate=VOICE.rate;HF.speaking=true;
+  u.onend=u.onerror=()=>setTimeout(()=>{HF.speaking=false;if(HF.on)HF.st('🎙 Listening… say "Hey Cheery …"')},600);speechSynthesis.speak(u)},
  lang(){const tz=(Intl.DateTimeFormat().resolvedOptions().timeZone||'');return localStorage.getItem('cheery_lang')||(/Calcutta|Kolkata/.test(tz)?'en-IN':(navigator.language||'en-US'))},
  lev(a,b){const d=Array.from({length:a.length+1},(_,i)=>[i,...Array(b.length).fill(0)]);for(let j=1;j<=b.length;j++)d[0][j]=j;for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return d[a.length][b.length]},
  /* returns the text AFTER the wake word, or null when no wake word was heard (tolerant of accents/mishearings) */
@@ -469,15 +500,15 @@ const HF={on:false,armed:0,rec:null,speaking:false,
   else HF.st('🙈 Heard "'+t+'" - no wake word. Say "Hey Cheery" first.')},
  ack(){$('cheery').classList.add('on');try{const a=HF.ac||(HF.ac=new (window.AudioContext||window.webkitAudioContext)()),o=a.createOscillator(),g=a.createGain();o.frequency.value=880;g.gain.value=.08;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.12)}catch{}},
  st(t,bad){let e=$('cheery-st');if(!e){e=document.createElement('div');e.id='cheery-st';e.style.cssText='position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:99;padding:8px 16px;border-radius:20px;font-size:13px;background:#101828ee;color:#fff;max-width:92vw;box-shadow:0 4px 18px #0006';document.body.appendChild(e)}e.style.background=bad?'#b42318ee':'#101828ee';e.style.display=t?'block':'none';e.textContent=t||''},
- listen(){if(!HF.on||HF.speaking||HF.rec)return;const r=new SR();r.lang=HF.lang();r.continuous=true;r.interimResults=true;HF.rec=r;r.onstart=()=>HF.st('🎙 Listening… say "Hey Cheery, book a call with Rahul tomorrow at 10"');
-  r.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;HF.st('👂 Heard: '+t);if(e.results[i].isFinal)HF.handle(t)}};
-  r.onerror=e=>{const m={'not-allowed':'Microphone blocked. Open http://localhost:8000 in Chrome or Edge (not an embedded browser) and click Allow for the microphone.','service-not-allowed':'Speech service blocked in this browser. Use Chrome or Edge.','audio-capture':'No microphone found. Check System Settings > Sound > Input.','network':'Chrome could not reach its speech service. Check your internet connection.'}[e.error];
-   if(m){HF.set(false);HF.st(m,true);toast(m,true)}};
-  r.onend=()=>{HF.rec=null;if(HF.on&&!HF.speaking)setTimeout(HF.listen,250)};try{r.start()}catch{}},
+ async listen(){if(!HF.on||MIC.running)return;
+  MIC.onready=()=>HF.on&&HF.st('🎙 Listening… say "Hey Cheery, book a call with Rahul tomorrow at 10"');MIC.onhear=()=>HF.st('🗣 Hearing you…');MIC.onshort=()=>HF.st('🎙 Listening…');
+  MIC.gate=()=>HF.speaking||S.busy;
+  try{HF.st('🎙 Starting microphone…');await MIC.start(async wav=>{HF.st('📝 Transcribing…');try{const t=await transcribe(wav);if(!t){HF.st('🎙 Listening…');return}HF.st('👂 Heard: '+t);HF.handle(t)}catch(e){HF.st('Voice failed: '+e.message,true)}})}
+  catch(e){HF.set(false);HF.st(micErr(e),true);toast(micErr(e),true)}},
  set(on){HF.on=on;const b=$('cheery');b.classList.toggle('on',on);b.style.opacity=on?'1':'.6';localStorage.setItem('cheery',on?'1':'0');
-  if(on){HF.listen()}else{try{HF.rec&&HF.rec.stop()}catch{}HF.rec=null;speechSynthesis&&speechSynthesis.cancel();HF.st('')}}};
+  if(on){HF.listen()}else{MIC.stop();speechSynthesis&&speechSynthesis.cancel();HF.speaking=false;HF.st('')}}};
 $('cheery').style.opacity='.6';
-$('cheery').onclick=()=>{if(!SR)return toast('Voice is not supported in this browser - use Chrome or Edge',true);
+$('cheery').onclick=()=>{if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return toast('Microphone is not available here. Use Chrome on https:// or localhost.',true);
  HF.set(!HF.on);if(HF.on){toast('Listening - say "Hey Cheery, book a call with Rahul tomorrow at 10"');HF.say('Hi, I am Cheery. Say hey Cheery, then tell me what to schedule.')}};
 
 /* ---------- traces ---------- */
@@ -512,9 +543,9 @@ async function renderGmail(){const el=$('gmail-card');let st;try{st=(await api('
  const on=$('gm-on'),off=$('gm-off');
  if(on)on.onclick=async()=>{on.disabled=true;try{location.href=(await api('/connectors/google/start',{method:'POST'})).url}catch(e){toast(e.message,true);on.disabled=false}};
  if(off)off.onclick=async()=>{if(!confirm('Disconnect Gmail? Invites will use the default mail server again.'))return;await api('/connectors/google',{method:'DELETE'});toast('Gmail disconnected');renderGmail()}}
-const VOICE={get name(){return localStorage.getItem('cheery_voice')||''},get rate(){return +(localStorage.getItem('cheery_rate')||1.02)},
+const VOICE={get name(){return localStorage.getItem('cheery_voice')||''},get rate(){return +(localStorage.getItem('cheery_rate')||1.0)},
  list(){return (window.speechSynthesis?speechSynthesis.getVoices():[]).filter(v=>/^en/i.test(v.lang))},
- pick(){const l=VOICE.list().sort((a,b)=>(b.localService-a.localService)||a.name.localeCompare(b.name));if(!l.length)return null;let v=l.find(x=>x.name===VOICE.name);if(!v){v=l.find(x=>/samantha|google uk english female|aria|jenny|karen|serena/i.test(x.name))||l[0];localStorage.setItem('cheery_voice',v.name)}return v}};
+ pick(){const l=VOICE.list();if(!l.length)return null;let v=l.find(x=>x.name===VOICE.name);if(!v){const pref=[/natural|neural|online/i,/google (us|uk) english/i,/premium|enhanced/i,/^(ava|zoe|samantha|serena|allison|nicky|karen|moira|tessa|veena)\b/i];for(const re of pref){v=l.find(x=>re.test(x.name));if(v)break}v=v||l.sort((a,b)=>a.name.localeCompare(b.name))[0];localStorage.setItem('cheery_voice',v.name)}return v}};
 function renderVoice(){const el=$('voice-card');if(!window.speechSynthesis){el.innerHTML='<div class="card-h">Voice</div><div class="empty">Speech is not supported in this browser.</div>';return}
  const vs=VOICE.list(),cur=VOICE.pick();
  el.innerHTML=`<div class="card-h">Cheery's voice</div><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">

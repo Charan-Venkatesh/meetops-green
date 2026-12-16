@@ -5,7 +5,7 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, Header
+from fastapi import APIRouter, Depends, FastAPI, Header, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
@@ -15,6 +15,7 @@ from ..core.db import Database
 from ..core.errors import NotFoundError
 from ..security.auth import Principal, authenticate, extract_bearer
 from .executor import AgentExecutor
+from .speech import MAX_BYTES, transcribe
 from .llm import LLMProvider, NvidiaLLM
 
 STATIC = pathlib.Path(__file__).resolve().parent.parent / "static"
@@ -47,6 +48,17 @@ def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
             except ValueError:
                 raise NotFoundError("invalid run_id")
         return await executor.chat(who, token, body.message, body.conversation_id, rid)
+
+    @r.post("/agent/transcribe")
+    async def transcribe_audio(request: Request, c: C):
+        """Body = a 16 kHz mono WAV clip (audio/wav). Returns {"text": "..."} (voice input for the console)."""
+        who, _ = c
+        wav = await request.body()
+        if len(wav) > MAX_BYTES:
+            from ..core.errors import ValidationError
+            raise ValidationError("recording is too long")
+        names = [x["name"].split()[0] for x in await db.rw.fetch("SELECT name FROM users")]
+        return {"text": await transcribe(wav, who.user_id, get_settings(), names)}
 
     @r.get("/agent/sessions")
     async def sessions(c: C):

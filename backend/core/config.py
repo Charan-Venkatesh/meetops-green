@@ -66,6 +66,8 @@ class Settings:
         "NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"))
     nvidia_model: str = field(default_factory=lambda: os.getenv(
         "NVIDIA_MODEL", "nvidia/nemotron-3-ultra-550b-a55b"))
+    nvidia_stt_model: str = field(default_factory=lambda: os.getenv(
+        "NVIDIA_STT_MODEL", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"))     # audio-capable model for voice input
     agent_max_steps: int = field(default_factory=lambda: _int("AGENT_MAX_STEPS", 8))
     agent_deadline_s: int = field(default_factory=lambda: _int("AGENT_DEADLINE_S", 60))
     agent_history_messages: int = field(default_factory=lambda: _int("AGENT_HISTORY_MESSAGES", 20))
