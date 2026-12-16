@@ -23,6 +23,21 @@ def _load_dotenv() -> None:
 _load_dotenv()
 
 
+def _role_url(role_env: str, user: str, pw_env: str, pw_default: str, default: str) -> str:
+    """Explicit DATABASE_URL_RW/RO wins. Otherwise, on PaaS hosts that give ONE admin URL (Render's DATABASE_URL),
+    derive the least-privilege role URL: same host/db, user app_rw|app_ro, password from APP_RW|RO_PASSWORD."""
+    if os.getenv(role_env):
+        return os.environ[role_env]
+    admin = os.getenv("DATABASE_URL_ADMIN") or os.getenv("DATABASE_URL")
+    if not admin:
+        return default
+    from urllib.parse import quote, urlsplit, urlunsplit
+    u = urlsplit(admin)
+    host = u.hostname or "localhost"
+    netloc = f"{user}:{quote(os.getenv(pw_env, pw_default), safe='')}@{host}" + (f":{u.port}" if u.port else "")
+    return urlunsplit((u.scheme, netloc, u.path, u.query, ""))
+
+
 def _int(name: str, default: int) -> int:
     return int(os.getenv(name, default))
 
@@ -30,12 +45,12 @@ def _int(name: str, default: int) -> int:
 @dataclass(frozen=True)
 class Settings:
     # --- database: two separate roles (least privilege) ---
-    database_url_rw: str = field(default_factory=lambda: os.getenv(
-        "DATABASE_URL_RW", "postgresql://app_rw:app_rw_pw@localhost:5432/meetops"))
-    database_url_ro: str = field(default_factory=lambda: os.getenv(
-        "DATABASE_URL_RO", "postgresql://app_ro:app_ro_pw@localhost:5432/meetops"))
-    database_url_admin: str = field(default_factory=lambda: os.getenv(
-        "DATABASE_URL_ADMIN", "postgresql://postgres:postgres@localhost:5432/meetops"))
+    database_url_rw: str = field(default_factory=lambda: _role_url(
+        "DATABASE_URL_RW", "app_rw", "APP_RW_PASSWORD", "app_rw_pw", "postgresql://app_rw:app_rw_pw@localhost:5432/meetops"))
+    database_url_ro: str = field(default_factory=lambda: _role_url(
+        "DATABASE_URL_RO", "app_ro", "APP_RO_PASSWORD", "app_ro_pw", "postgresql://app_ro:app_ro_pw@localhost:5432/meetops"))
+    database_url_admin: str = field(default_factory=lambda: os.getenv("DATABASE_URL_ADMIN") or os.getenv(
+        "DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/meetops"))
     rw_pool_max: int = field(default_factory=lambda: _int("RW_POOL_MAX", 10))
     ro_pool_max: int = field(default_factory=lambda: _int("RO_POOL_MAX", 3))
     ro_statement_timeout_ms: int = field(default_factory=lambda: _int("RO_STATEMENT_TIMEOUT_MS", 3000))
@@ -50,7 +65,7 @@ class Settings:
     nvidia_base_url: str = field(default_factory=lambda: os.getenv(
         "NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"))
     nvidia_model: str = field(default_factory=lambda: os.getenv(
-        "NVIDIA_MODEL", "meta/llama-3.3-70b-instruct"))
+        "NVIDIA_MODEL", "nvidia/nemotron-3-ultra-550b-a55b"))
     agent_max_steps: int = field(default_factory=lambda: _int("AGENT_MAX_STEPS", 8))
     agent_deadline_s: int = field(default_factory=lambda: _int("AGENT_DEADLINE_S", 60))
     agent_history_messages: int = field(default_factory=lambda: _int("AGENT_HISTORY_MESSAGES", 20))
@@ -62,6 +77,11 @@ class Settings:
     smtp_pass: str = field(default_factory=lambda: os.getenv("SMTP_PASS", ""))
     smtp_starttls: bool = field(default_factory=lambda: os.getenv("SMTP_STARTTLS", "false").lower() == "true")
     sender_email: str = field(default_factory=lambda: os.getenv("SENDER_EMAIL", "noreply@meetops.local"))
+    # --- Gmail connector (Google OAuth). Create an OAuth client at console.cloud.google.com ---
+    google_client_id: str = field(default_factory=lambda: os.getenv("GOOGLE_CLIENT_ID", ""))
+    google_client_secret: str = field(default_factory=lambda: os.getenv("GOOGLE_CLIENT_SECRET", ""))
+    public_base_url: str = field(default_factory=lambda: os.getenv("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/"))
+    connector_secret_key: str = field(default_factory=lambda: os.getenv("CONNECTOR_SECRET_KEY", ""))   # Fernet key
     run_outbox_worker: bool = field(default_factory=lambda: os.getenv("RUN_OUTBOX_WORKER", "true").lower() == "true")
 
 

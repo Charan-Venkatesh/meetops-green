@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import html
 import logging
 from email.message import EmailMessage
+from zoneinfo import ZoneInfo
 
 import aiosmtplib
 
 from ..core.config import Settings, get_settings
 from ..core.db import Database
+from .gmail import GoogleConnector
 
 log = logging.getLogger("meetops.outbox")
 MAX_ATTEMPTS = 5
@@ -47,17 +50,82 @@ def build_ics(m: dict, attendee_email: str, sequence: int, method: str, sender: 
         "END:VEVENT", "END:VCALENDAR", ""])
 
 
-def build_message(row, m: dict, sender: str) -> EmailMessage:
-    method = "CANCEL" if row["kind"] == "cancel" else "REQUEST"
-    subject = {"invite": "Invitation", "update": "Updated invitation", "cancel": "Cancelled"}[row["kind"]]
+def _local(d: dt.datetime, tz: str) -> dt.datetime:
+    try:
+        return d.astimezone(ZoneInfo(tz))
+    except Exception:
+        return d.astimezone(dt.timezone.utc)
+
+
+def _when(m: dict, tz: str) -> tuple[str, str]:
+    """('Thursday, 17 December 2026', '3:00 PM - 3:30 PM IST') in the RECIPIENT's timezone."""
+    s, e = _local(m["start_at"], tz), _local(m["end_at"], tz)
+    day = f"{s:%A}, {s.day} {s:%B %Y}"
+    return day, f"{s:%I:%M %p}".lstrip("0") + " - " + f"{e:%I:%M %p %Z}".lstrip("0")
+
+
+def _subject(kind: str, m: dict, tz: str) -> str:
+    s = _local(m["start_at"], tz)
+    short = f"{s:%a} {s.day} {s:%b}, " + f"{s:%I:%M %p %Z}".lstrip("0")
+    return {"invite": f"Invitation: {m['title']} - {short} (with {m['organizer_name']})",
+            "update": f"Rescheduled: {m['title']} - now {short}",
+            "cancel": f"Cancelled: {m['title']} - was {short}"}[kind]
+
+
+def build_message(row, m: dict, sender: str, recipient: dict | None = None,
+                  attendees: list[str] | None = None) -> EmailMessage:
+    kind = row["kind"]
+    method = "CANCEL" if kind == "cancel" else "REQUEST"
+    recipient = recipient or {}
+    tz = recipient.get("timezone") or "UTC"
+    first = (recipient.get("name") or row["recipient_email"].split("@")[0]).split()[0]
+    day, span = _when(m, tz)
+    others = [a for a in (attendees or []) if a != recipient.get("name")]
+    who = ", ".join(others) if others else m["organizer_name"]
+    intro = {
+        "invite": f"{m['organizer_name']} has scheduled a meeting with you: {m['title']}.",
+        "update": f"{m['organizer_name']} has rescheduled \"{m['title']}\". Please note the new time below; "
+                  "your calendar entry has been updated.",
+        "cancel": f"{m['organizer_name']} has cancelled \"{m['title']}\". Your calendar entry has been removed.",
+    }[kind]
+    reason = (m.get("cancel_reason") or "").strip() if kind == "cancel" else ""
+    if reason.lower() == "user request":
+        reason = ""
+    outro = ("Your time is free again. No action is needed." if kind == "cancel" else
+             "A calendar invite (.ics) is attached. Accepting it adds the meeting to your calendar. "
+             "If this time does not work, reply to " + m["organizer_name"] + " to find another slot.")
+
+    rows = [("Meeting", m["title"]), ("Date", day), ("Time", f"{span} (your timezone: {tz})"),
+            ("Organizer", m["organizer_name"]), ("With", who)]
+    if kind != "cancel":
+        rows.append(("Join", m["join_url"]))
+    if reason:
+        rows.append(("Reason", reason))
+
+    text = f"Hi {first},\n\n{intro}\n\n" + "\n".join(f"{k}: {v}" for k, v in rows) + f"\n\n{outro}\n\nRegards,\nMeetOps AI\n"
+
+    colour = "#b42318" if kind == "cancel" else "#175cd3"
+    trs = "".join(
+        f'<tr><td style="padding:6px 16px 6px 0;color:#667085;white-space:nowrap">{html.escape(k)}</td>'
+        f'<td style="padding:6px 0;color:#101828">'
+        + (f'<a href="{html.escape(v)}" style="color:{colour}">{html.escape(v)}</a>' if k == "Join" else html.escape(v))
+        + "</td></tr>" for k, v in rows)
+    button = ("" if kind == "cancel" else
+              f'<p style="margin:20px 0"><a href="{html.escape(m["join_url"])}" style="background:{colour};color:#fff;'
+              'padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">Join meeting</a></p>')
+    body_html = (f'<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:auto;color:#101828">'
+                 f'<div style="border-top:4px solid {colour};padding-top:16px">'
+                 f'<p>Hi {html.escape(first)},</p><p>{html.escape(intro)}</p>'
+                 f'<table style="border-collapse:collapse;font-size:14px">{trs}</table>{button}'
+                 f'<p style="font-size:14px">{html.escape(outro)}</p>'
+                 f'<p style="font-size:12px;color:#667085">Sent automatically by MeetOps AI</p></div></div>')
+
     msg = EmailMessage()
     msg["From"] = f"MeetOps AI <{sender}>"
     msg["To"] = row["recipient_email"]
-    msg["Subject"] = f"{subject}: {m['title']}"
-    when = f"{m['start_at']:%a %d %b %Y %H:%M} - {m['end_at']:%H:%M} UTC"
-    body = f"{m['title']}\nOrganizer: {m['organizer_name']}\nWhen: {when}\n"
-    body += "This meeting was cancelled.\n" if method == "CANCEL" else f"Join: {m['join_url']}\n"
-    msg.set_content(body)
+    msg["Subject"] = _subject(kind, m, tz)
+    msg.set_content(text)
+    msg.add_alternative(body_html, subtype="html")
     msg.add_attachment(build_ics(m, row["recipient_email"], row["ics_sequence"], method, sender).encode(),
                        maintype="text", subtype="calendar", params={"method": method, "charset": "UTF-8"},
                        filename="invite.ics")
@@ -68,6 +136,7 @@ class OutboxWorker:
     def __init__(self, db: Database, settings: Settings | None = None):
         self.db, self.s = db, settings or get_settings()
         self._task: asyncio.Task | None = None
+        self.google = GoogleConnector(db, self.s)
 
     async def _send(self, msg: EmailMessage) -> None:
         await aiosmtplib.send(msg, hostname=self.s.smtp_host, port=self.s.smtp_port,
@@ -85,7 +154,16 @@ class OutboxWorker:
                     "SELECT m.*, u.name AS organizer_name FROM meetings m JOIN users u ON u.id=m.organizer_id "
                     "WHERE m.id=$1", r["meeting_id"])
                 try:
-                    await self._send(build_message(r, dict(m), self.s.sender_email))
+                    rcpt = await c.fetchrow("SELECT name, timezone FROM users WHERE lower(email)=lower($1)",
+                                            r["recipient_email"])
+                    names = [x["name"] for x in await c.fetch(
+                        "SELECT u.name FROM meeting_members mm JOIN users u ON u.id=mm.user_id "
+                        "WHERE mm.meeting_id=$1 ORDER BY (mm.role='organizer') DESC, u.name", r["meeting_id"])]
+                    msg = build_message(r, dict(m), self.s.sender_email, dict(rcpt) if rcpt else None, names)
+                    if await self.google.has(m["organizer_id"]):      # organiser connected Gmail: send AS them
+                        await self.google.send(m["organizer_id"], msg, m["organizer_name"])
+                    else:
+                        await self._send(msg)
                     await c.execute("UPDATE notification_outbox SET status='sent', sent_at=now(), attempts=attempts+1, "
                                     "last_error=NULL WHERE id=$1", r["id"])
                 except Exception as e:

@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from .agent.app import STATIC, build_agent_router
 from .agent.llm import NvidiaLLM
 from .api.app import build_router, install_handlers
+from .api.connectors import build_connector_router
 from .core.config import get_settings
 from .core.db import Database
 from .mcp_server.server import BearerAuthMiddleware, build_mcp
@@ -43,6 +44,7 @@ def create_combined_app(db: Database | None = None, llm=None) -> FastAPI:
                   description="Autonomous scheduling service. REST (this page), MCP at /mcp, agent at /agent/chat.")
     install_handlers(app)
     app.include_router(build_router(db))
+    app.include_router(build_connector_router(db))
     app.include_router(build_agent_router(db, llm))
 
     @app.get("/health")

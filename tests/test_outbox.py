@@ -95,3 +95,28 @@ async def test_two_workers_never_send_the_same_email_twice(db, alice, smtp):
     await worker(db).process_once(batch=10)
     assert len(smtp.messages) == 6
     assert await db.rw.fetchval("SELECT count(*) FROM notification_outbox WHERE status='sent'") == 6
+
+
+async def test_email_content_is_contextual_and_in_recipient_timezone(db, alice, smtp):
+    svc = AppointmentService(db)
+    m = await svc.book(alice, "Project kickoff", at(1, 10), at(1, 10, 30), ["rahul@example.com"])
+    await svc.reschedule(alice, m["id"], at(1, 14), at(1, 14, 30))
+    await svc.cancel(alice, m["id"], "Client postponed the launch")
+    await worker(db).process_once()
+    inv, upd, can = smtp.messages
+    assert inv["Subject"].startswith("Invitation: Project kickoff") and "Alice Johnson" in inv["Subject"]
+    assert upd["Subject"].startswith("Rescheduled: Project kickoff")
+    assert can["Subject"].startswith("Cancelled: Project kickoff")
+    plain = inv.get_body(("plain",)).get_content()
+    assert plain.startswith("Hi Rahul,") and "Alice Johnson" in plain and m["join_url"] in plain
+    assert "Asia/Kolkata" in plain or "your timezone" in plain
+    html_part = inv.get_body(("html",)).get_content()
+    assert "Join meeting" in html_part and m["join_url"] in html_part
+    cancel_plain = can.get_body(("plain",)).get_content()
+    assert "Client postponed the launch" in cancel_plain and "Join:" not in cancel_plain
+
+
+async def test_email_html_escapes_hostile_titles(db, alice, smtp):
+    await AppointmentService(db).book(alice, "<script>alert(1)</script>", at(1, 10), at(1, 10, 30), ["rahul@example.com"])
+    await worker(db).process_once()
+    assert "<script>" not in smtp.messages[0].get_body(("html",)).get_content()

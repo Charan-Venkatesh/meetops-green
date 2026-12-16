@@ -1,0 +1,35 @@
+# Render Blueprint: one Docker web service (REST + /mcp + /agent + console) + managed PostgreSQL 16.
+# Render dashboard -> New -> Blueprint -> pick this repo. Fill the `sync: false` values when prompted.
+databases:
+  - name: meetops-db
+    databaseName: meetops
+    plan: free              # free Postgres expires after 30 days; use "basic-256mb" for anything lasting
+    postgresMajorVersion: "16"
+
+services:
+  - type: web
+    name: meetops
+    runtime: docker
+    plan: free              # free web services sleep after 15 min idle (first request takes ~1 min)
+    healthCheckPath: /ready
+    # migrate is idempotent (advisory-locked): creates schema, app_rw/app_ro roles, views, optional demo seed
+    dockerCommand: sh -c "python -m backend.migrate && python -m backend.main"
+    envVars:
+      - key: DATABASE_URL_ADMIN
+        fromDatabase: {name: meetops-db, property: connectionString}
+      - {key: APP_RW_PASSWORD, generateValue: true}     # RW/RO URLs are derived from the admin URL + these
+      - {key: APP_RO_PASSWORD, generateValue: true}
+      - {key: CONNECTOR_SECRET_KEY, generateValue: true}
+      - {key: RUN_OUTBOX_WORKER, value: "true"}
+      - {key: SEED_DEMO, value: "true"}                 # demo users have PUBLIC tokens: set to false after review
+      - {key: NVIDIA_MODEL, value: nvidia/nemotron-3-ultra-550b-a55b}
+      - {key: NVIDIA_API_KEY, sync: false}
+      - {key: PUBLIC_BASE_URL, sync: false}             # https://<service>.onrender.com (Gmail OAuth redirect)
+      - {key: GOOGLE_CLIENT_ID, sync: false}
+      - {key: GOOGLE_CLIENT_SECRET, sync: false}
+      - {key: SMTP_HOST, sync: false}                   # optional shared fallback relay (users with Gmail connected don't need it)
+      - {key: SMTP_PORT, value: "587"}
+      - {key: SMTP_USER, sync: false}
+      - {key: SMTP_PASS, sync: false}
+      - {key: SMTP_STARTTLS, value: "true"}
+      - {key: SENDER_EMAIL, sync: false}

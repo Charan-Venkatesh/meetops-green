@@ -1,3 +1,14 @@
+# Render quick path (uses render.yaml)
+1. Push this repo to GitHub (never commit `.env`).
+2. Render dashboard -> **New -> Blueprint** -> select the repo. It creates the web service + PostgreSQL 16 from `render.yaml`.
+3. Fill the prompted values: `NVIDIA_API_KEY`, and `PUBLIC_BASE_URL` = `https://<service-name>.onrender.com`.
+   Optional: `GOOGLE_CLIENT_ID/SECRET` (Gmail connector; add `<PUBLIC_BASE_URL>/connectors/google/callback` as an authorized redirect URI in Google Cloud) and SMTP vars.
+4. Deploy. The start command runs `python -m backend.migrate` first (idempotent), then the app. Watch the logs for `applied: [...]`.
+5. Smoke-test with section 4 below. Free web services sleep after 15 minutes idle; free Postgres expires after 30 days.
+6. If migrate fails with "permission denied to create role", Render's DB user cannot create roles: create `app_rw`/`app_ro` yourself from the Render shell or use another host.
+7. Demo users have public tokens (`SEED_DEMO=true`), and anyone holding one can drive the agent and spend your NVIDIA quota. Set `SEED_DEMO=false` after the review.
+
+---
 # Public deployment checklist (Deliverable 4)
 
 Goal: one public HTTPS URL serving REST (`/docs`), MCP (`/mcp`) and the agent (`/agent/chat`), as in `backend/main.py`.

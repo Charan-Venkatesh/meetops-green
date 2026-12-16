@@ -133,6 +133,8 @@ def create_app(db: Database | None = None, manage_db: bool = True) -> FastAPI:
                   description="Dual-interface scheduling service. Same service layer is exposed via MCP at /mcp.")
     install_handlers(app)
     app.include_router(build_router(db))
+    from .connectors import build_connector_router
+    app.include_router(build_connector_router(db))
 
     @app.get("/health")
     async def health():

@@ -223,6 +223,7 @@ pre.j{margin:0 18px 14px;padding:10px;background:var(--field);border:1px solid v
  <div class="top">
   <button class="cmdk" id="cmdk"><svg><use href="#i-search"/></svg>Search, jump, or ask the AI…<kbd>Ctrl K</kbd></button>
   <div class="spacer"></div><span class="pill" id="api-pill"><i></i><span>Connecting…</span></span>
+  <button class="btn icon" id="cheery" title="Hands-free: say &quot;Hey Cheery&quot;" aria-label="Hands-free mode" style="font-size:18px">🎙</button>
   <button class="btn icon" id="theme" title="Toggle theme" aria-label="Toggle theme"><svg><use href="#i-moon"/></svg></button>
   <button class="btn primary" id="new-meeting"><svg><use href="#i-plus"/></svg>New meeting</button>
  </div>
@@ -289,6 +290,8 @@ pre.j{margin:0 18px 14px;padding:10px;background:var(--field);border:1px solid v
  <section id="connections-view" class="view hidden">
   <div class="head"><div><h1>Connections</h1><p class="sub">Interfaces and services behind this workspace, checked live.</p></div><div class="spacer"></div><button class="btn" id="cn-refresh">Re-check</button></div>
   <div class="conn-grid" id="conn-grid"></div>
+  <div class="card" id="gmail-card" style="margin-top:16px"></div>
+  <div class="card" id="voice-card" style="margin-top:16px"></div>
   <div class="card" style="margin-top:16px"><div class="card-h">MCP tools exposed at <span class="mono" id="mcp-url" style="font-weight:500"></span></div><div class="tools-list" id="mcp-tools"></div></div>
  </section>
 
@@ -434,12 +437,35 @@ async function send(text){const m=text.trim();if(!m||S.busy)return;S.busy=true;a
  clock=setInterval(()=>{const w=$('wait');if(w)w.textContent=`Thinking… ${Math.round((Date.now()-t0)/1000)}s`},500);
  pollT=setInterval(async()=>{try{const d=await api('/agent/runs/'+rid);mindRender(d.steps,true)}catch{}},900);
  try{const j=await api('/agent/chat',{method:'POST',body:JSON.stringify({message:m,conversation_id:S.convo,run_id:rid})});S.convo=j.conversation_id;S.lastRun=j.run_id;clearInterval(pollT);clearInterval(clock);
-  const d=await api('/agent/runs/'+j.run_id);mindRender(d.steps,false);$('mind-pill').textContent=j.status+' · '+(j.latency_ms/1000).toFixed(1)+'s';await typeOut(bub,j.answer,j.tools_called,j.run_id);load();loadRunsQuiet()}
+  const d=await api('/agent/runs/'+j.run_id);mindRender(d.steps,false);$('mind-pill').textContent=j.status+' · '+(j.latency_ms/1000).toFixed(1)+'s';if(HF.on)HF.say(j.answer);await typeOut(bub,j.answer,j.tools_called,j.run_id);load();loadRunsQuiet()}
  catch(e){clearInterval(pollT);clearInterval(clock);bub.innerHTML='I couldn’t complete that: '+esc(e.message);$('mind-pill').textContent='error'}
  S.busy=false}
 function autosize(){const t=$('chat-input');t.style.height='auto';t.style.height=Math.min(120,t.scrollHeight)+'px'}
 let rec=null;const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 $('voice').onclick=()=>{if(!SR)return toast('Voice input is not supported in this browser',true);if(rec){rec.stop();return}rec=new SR();rec.lang='en-US';rec.onstart=()=>$('voice').classList.add('on');rec.onresult=e=>send(e.results[0][0].transcript);rec.onend=()=>{rec=null;$('voice').classList.remove('on')};rec.start()};
+
+/* ---------- "Hey Cheery" hands-free mode ---------- */
+const HF={on:false,armed:0,rec:null,speaking:false,
+ wake:/\b(?:hey|hay|hi|hello|okay|ok|a)[ ,]+(?:ch|sh|j)[aei]+[ae]?r+[aeiy]*\b[ ,.!?]*/i,
+ say(text){if(!window.speechSynthesis)return;const t=String(text).replace(/https?:\/\/\S+/g,'the link shown on screen').replace(/[*_`#>]/g,'').replace(/\s+/g,' ').trim();
+  speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);const vv=VOICE.pick();if(vv){u.voice=vv;u.lang=vv.lang}else u.lang='en-US';u.rate=VOICE.rate;HF.speaking=true;try{HF.rec&&HF.rec.stop()}catch{}
+  u.onend=u.onerror=()=>{HF.speaking=false;if(HF.on)HF.listen()};speechSynthesis.speak(u)},
+ handle(raw){const t=raw.trim();if(!t||S.busy)return;const m=t.match(HF.wake);
+  if(m){const rest=t.slice(m.index+m[0].length).trim();
+   if(rest){HF.armed=0;HF.ack();send(rest)}else{HF.armed=Date.now()+8000;HF.ack();HF.say('Yes? I am listening.')}}
+  else if(HF.armed>Date.now()){HF.armed=0;HF.ack();send(t)}},
+ ack(){$('cheery').classList.add('on')},
+ st(t,bad){let e=$('cheery-st');if(!e){e=document.createElement('div');e.id='cheery-st';e.style.cssText='position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:99;padding:8px 16px;border-radius:20px;font-size:13px;background:#101828ee;color:#fff;max-width:92vw;box-shadow:0 4px 18px #0006';document.body.appendChild(e)}e.style.background=bad?'#b42318ee':'#101828ee';e.style.display=t?'block':'none';e.textContent=t||''},
+ listen(){if(!HF.on||HF.speaking||HF.rec)return;const r=new SR();r.lang='en-US';r.continuous=true;r.interimResults=true;HF.rec=r;r.onstart=()=>HF.st('🎙 Listening… say "Hey Cheery, book a call with Rahul tomorrow at 10"');
+  r.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;HF.st('👂 Heard: '+t);if(e.results[i].isFinal)HF.handle(t)}};
+  r.onerror=e=>{const m={'not-allowed':'Microphone blocked. Open http://localhost:8000 in Chrome or Edge (not an embedded browser) and click Allow for the microphone.','service-not-allowed':'Speech service blocked in this browser. Use Chrome or Edge.','audio-capture':'No microphone found. Check System Settings > Sound > Input.','network':'Chrome could not reach its speech service. Check your internet connection.'}[e.error];
+   if(m){HF.set(false);HF.st(m,true);toast(m,true)}};
+  r.onend=()=>{HF.rec=null;if(HF.on&&!HF.speaking)setTimeout(HF.listen,250)};try{r.start()}catch{}},
+ set(on){HF.on=on;const b=$('cheery');b.classList.toggle('on',on);b.style.opacity=on?'1':'.6';localStorage.setItem('cheery',on?'1':'0');
+  if(on){HF.listen()}else{try{HF.rec&&HF.rec.stop()}catch{}HF.rec=null;speechSynthesis&&speechSynthesis.cancel();HF.st('')}}};
+$('cheery').style.opacity='.6';
+$('cheery').onclick=()=>{if(!SR)return toast('Voice is not supported in this browser - use Chrome or Edge',true);
+ HF.set(!HF.on);if(HF.on){toast('Listening - say "Hey Cheery, book a call with Rahul tomorrow at 10"');HF.say('Hi, I am Cheery. Say hey Cheery, then tell me what to schedule.')}};
 
 /* ---------- traces ---------- */
 function waterfall(steps){if(!steps.length)return '<div class="empty">No steps.</div>';const t0=+new Date(steps[0].created_at);let end=0;const rows=steps.map(s=>{const off=+new Date(s.created_at)-t0;end=Math.max(end,off+(s.duration_ms||0));return{s,off}});const total=Math.max(end,1);
@@ -456,10 +482,36 @@ async function loadConnections(){const probe=async f=>{try{return await f()}catc
  const [ready,health,tools]=await Promise.all([probe(async()=>(await fetch('/ready')).ok),probe(async()=>(await fetch('/health')).json()),probe(async()=>{const r=await fetch('/mcp',{method:'POST',headers:{...hdr(),Accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});const t=await r.text();const j=JSON.parse(t.startsWith('event')?t.split('data:')[1]:t);return j.result.tools})]);
  const mcpOk=Array.isArray(tools),llm=health&&health.llm_configured,ok=ready===true;
  const cards=[['REST API','R','#6366f1','Swagger at /docs',ok?'ok':'bad',ok?'Connected':'Unreachable'],['MCP server','M','#8b5cf6','Streamable HTTP at /mcp',mcpOk?'ok':'bad',mcpOk?`${tools.length} tools`:'Unreachable'],['PostgreSQL','P','#0ea5e9','Exclusion constraint, outbox, audit',ok?'ok':'bad',ok?'Connected':'Not ready'],['Agent runtime','A','#a855f7','Step + time limits, full audit',ok?'ok':'bad',ok?'Running':'Down'],
-  ['Language model','L','#10b981',health&&health.model?health.model:'Tool-calling model',llm?'ok':'bad',llm?'Configured':'No API key'],['Email (SMTP + ICS)','E','#f59e0b','Transactional outbox worker','','Server-side'],['Jitsi Meet','J','#14b8a6','Unguessable join links','ok','Active'],['Google Calendar','G','#ef4444','Not implemented in this build','plan','Planned']];
+  ['Language model','L','#10b981',health&&health.model?health.model:'Tool-calling model',llm?'ok':'bad',llm?'Configured':'No API key'],['Email (SMTP + ICS)','E','#f59e0b','Transactional outbox worker','','Server-side'],['Jitsi Meet','J','#14b8a6','Unguessable join links','ok','Active']];
  $('conn-grid').innerHTML=cards.map(([n,l,c,d,s,t])=>`<div class="conn ${s==='ok'?'on':s==='plan'?'plan':''}"><div class="ci" style="background:${c}"><span>${l}</span></div><div><b>${n}</b><small>${esc(d)}</small></div><span class="state ${s==='ok'?'ok':s==='bad'?'bad':''}">${s==='ok'?'● ':''}${t}</span></div>`).join('');
  $('mcp-url').textContent=location.origin+'/mcp';$('mcp-tools').innerHTML=mcpOk?tools.map(t=>`<span title="${esc(t.description||'')}" class="mono">${esc(t.name)}</span>`).join(''):'<span>Could not list tools</span>';
- $('api-pill').className='pill '+(ok?'ok':'bad');$('api-pill').lastChild.textContent=ok?'All systems live':'API unreachable'}
+ $('api-pill').className='pill '+(ok?'ok':'bad');$('api-pill').lastChild.textContent=ok?'All systems live':'API unreachable';renderGmail();renderVoice()}
+
+/* ---------- Gmail connector + voice picker ---------- */
+async function renderGmail(){const el=$('gmail-card');let st;try{st=(await api('/connectors')).google}catch(e){el.innerHTML='<div class="card-h">Gmail</div><div class="empty">Could not load connector status.</div>';return}
+ const q=new URLSearchParams(location.hash.split('?')[1]||'');const flash=q.get('google');
+ if(flash){history.replaceState(null,'','#/connections');toast(flash==='connected'?'Gmail connected':flash==='denied'?'Gmail sign-in was cancelled':decodeURIComponent(q.get('msg')||'Gmail connection failed'),flash!=='connected')}
+ let body;
+ if(!st.configured)body=`<p class="sub">Server setup needed: add <span class="mono">GOOGLE_CLIENT_ID</span>, <span class="mono">GOOGLE_CLIENT_SECRET</span> and <span class="mono">CONNECTOR_SECRET_KEY</span> to <span class="mono">.env</span> and restart. In Google Cloud, enable the Gmail API and add this redirect URI: <span class="mono">${esc(st.redirect_uri)}</span></p>`;
+ else if(st.connected)body=`<p class="sub">Connected as <b>${esc(st.email)}</b>. Meetings you organise are saved to the database and the invites are sent <b>from your Gmail</b>. MeetOps can only send mail, never read it.</p><button class="btn" id="gm-off">Disconnect Gmail</button>`;
+ else body=`<p class="sub">Sign in with Google so invites for meetings you organise are sent from your own Gmail address. Only the "send email" permission is requested.</p><button class="btn" id="gm-on" style="background:var(--grad);color:#fff">Sign in with Google</button>`;
+ el.innerHTML=`<div class="card-h">Gmail <span class="state ${st.connected?'ok':''}" style="float:right">${st.connected?'● Connected':'Not connected'}</span></div>${body}`;
+ const on=$('gm-on'),off=$('gm-off');
+ if(on)on.onclick=async()=>{on.disabled=true;try{location.href=(await api('/connectors/google/start',{method:'POST'})).url}catch(e){toast(e.message,true);on.disabled=false}};
+ if(off)off.onclick=async()=>{if(!confirm('Disconnect Gmail? Invites will use the default mail server again.'))return;await api('/connectors/google',{method:'DELETE'});toast('Gmail disconnected');renderGmail()}}
+const VOICE={get name(){return localStorage.getItem('cheery_voice')||''},get rate(){return +(localStorage.getItem('cheery_rate')||1.02)},
+ list(){return (window.speechSynthesis?speechSynthesis.getVoices():[]).filter(v=>/^en/i.test(v.lang))},
+ pick(){const l=VOICE.list();return l.find(v=>v.name===VOICE.name)||l.find(v=>/samantha|google uk english female|aria|jenny/i.test(v.name))||l[0]||null}};
+function renderVoice(){const el=$('voice-card');if(!window.speechSynthesis){el.innerHTML='<div class="card-h">Voice</div><div class="empty">Speech is not supported in this browser.</div>';return}
+ const vs=VOICE.list(),cur=VOICE.pick();
+ el.innerHTML=`<div class="card-h">Cheery's voice</div><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+  <select id="vc-sel" style="min-width:240px">${vs.map(v=>`<option value="${esc(v.name)}" ${cur&&v.name===cur.name?'selected':''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('')||'<option>No English voices found</option>'}</select>
+  <label class="sub">Speed <input id="vc-rate" type="range" min="0.7" max="1.4" step="0.05" value="${VOICE.rate}"></label>
+  <button class="btn" id="vc-test">▶ Test voice</button></div>`;
+ $('vc-sel').onchange=e=>{localStorage.setItem('cheery_voice',e.target.value);$('vc-test').click()};
+ $('vc-rate').oninput=e=>localStorage.setItem('cheery_rate',e.target.value);
+ $('vc-test').onclick=()=>HF.say('Hi, I am Cheery. I will schedule your meetings and send the invites.')}
+if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>{if(S.view==='connections')renderVoice()};
 
 /* ---------- navigation & wiring ---------- */
 function show(v,push=true){S.view=v;document.querySelectorAll('.content>section').forEach(x=>x.classList.add('hidden'));const el=$(v+'-view');el.classList.remove('hidden');el.style.animation='none';el.offsetHeight;el.style.animation='';document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.view===v));
@@ -477,5 +529,5 @@ function toggleTheme(){const h=document.documentElement;h.dataset.theme=h.datase
 $('user').onchange=()=>{const u=USERS[$('user').value];$('me-name').textContent=u[0];$('me-av').textContent=u[1];S.convo=null;S.lastRun=null;S.runs=[];emptyState();$('mind').innerHTML='<div class="empty"><b>Live thinking</b>Every tool the AI chooses shows up here as it happens.</div>';load();loadRunsQuiet();if(S.view==='traces')loadRuns()};
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openPalette()}else if(e.key==='Escape')close()});
 setInterval(tick,1000);emptyState();load();loadRunsQuiet();loadConnections();
-const V=['home','assistant','calendar','meetings','traces','connections'],hv=location.hash.replace('#/','');show(V.includes(hv)?hv:'home',false);
+const V=['home','assistant','calendar','meetings','traces','connections'],hv=location.hash.replace('#/','').split('?')[0];show(V.includes(hv)?hv:'home',false);
 </script></body></html>

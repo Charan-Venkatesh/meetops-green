@@ -15,7 +15,7 @@ x-app: &app
     SEED_DEMO: ${SEED_DEMO:-true}
     MCP_URL: http://mcp-server:8001/mcp
     NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
-    NVIDIA_MODEL: ${NVIDIA_MODEL:-meta/llama-3.3-70b-instruct}
+    NVIDIA_MODEL: ${NVIDIA_MODEL:-nvidia/nemotron-3-ultra-550b-a55b}
 
 services:
   db:

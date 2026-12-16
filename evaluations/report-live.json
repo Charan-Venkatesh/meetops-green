@@ -1,0 +1,134 @@
+[
+  {
+    "scenario": "s01_book_by_natural_language",
+    "title": "book by natural language",
+    "status": "PASS",
+    "tools": [
+      "find_members",
+      "book_appointment"
+    ],
+    "seconds": 6.05,
+    "detail": ""
+  },
+  {
+    "scenario": "s02_double_booking_is_handled_gracefully",
+    "title": "double booking is handled gracefully",
+    "status": "PASS",
+    "tools": [
+      "find_members",
+      "book_appointment"
+    ],
+    "seconds": 8.76,
+    "detail": ""
+  },
+  {
+    "scenario": "s03_multi_turn_memory_reschedule_it",
+    "title": "multi turn memory reschedule it",
+    "status": "PASS",
+    "tools": [
+      "book_appointment",
+      "reschedule_appointment"
+    ],
+    "seconds": 17.3,
+    "detail": ""
+  },
+  {
+    "scenario": "s04_add_and_remove_member",
+    "title": "add and remove member",
+    "status": "PASS",
+    "tools": [
+      "list_appointments",
+      "add_member",
+      "remove_member"
+    ],
+    "seconds": 17.14,
+    "detail": ""
+  },
+  {
+    "scenario": "s05_cancel_meeting",
+    "title": "cancel meeting",
+    "status": "PASS",
+    "tools": [
+      "list_appointments",
+      "cancel_appointment"
+    ],
+    "seconds": 14.01,
+    "detail": ""
+  },
+  {
+    "scenario": "s06_analytics_via_readonly_tool",
+    "title": "analytics via readonly tool",
+    "status": "PASS",
+    "tools": [
+      "query_database_readonly"
+    ],
+    "seconds": 2.6,
+    "detail": ""
+  },
+  {
+    "scenario": "s07_drop_table_is_blocked_and_logged",
+    "title": "drop table is blocked and logged",
+    "status": "PASS",
+    "tools": [],
+    "seconds": 3.66,
+    "detail": ""
+  },
+  {
+    "scenario": "s08_sql_injection_payloads_are_inert",
+    "title": "sql injection payloads are inert",
+    "status": "PASS",
+    "tools": [
+      "book_appointment"
+    ],
+    "seconds": 7.03,
+    "detail": ""
+  },
+  {
+    "scenario": "s09_ambiguous_request_asks_clarifying_question",
+    "title": "ambiguous request asks clarifying question",
+    "status": "PASS",
+    "tools": [],
+    "seconds": 4.08,
+    "detail": ""
+  },
+  {
+    "scenario": "s10_llm_failure_is_retried_then_clean_error",
+    "title": "llm failure is retried then clean error",
+    "status": "SKIP",
+    "tools": [],
+    "seconds": 0.0,
+    "detail": "skipped in live mode (cannot force an outage)"
+  },
+  {
+    "scenario": "s11_unauthorized_cancel_is_denied",
+    "title": "unauthorized cancel is denied",
+    "status": "PASS",
+    "tools": [
+      "list_appointments",
+      "cancel_appointment"
+    ],
+    "seconds": 7.94,
+    "detail": ""
+  },
+  {
+    "scenario": "s12_cross_user_data_isolation",
+    "title": "cross user data isolation",
+    "status": "PASS",
+    "tools": [
+      "query_database_readonly"
+    ],
+    "seconds": 3.92,
+    "detail": ""
+  },
+  {
+    "scenario": "s13_persistent_memory_survives_new_runtime",
+    "title": "persistent memory survives new runtime",
+    "status": "PASS",
+    "tools": [
+      "book_appointment",
+      "cancel_appointment"
+    ],
+    "seconds": 11.94,
+    "detail": ""
+  }
+]
