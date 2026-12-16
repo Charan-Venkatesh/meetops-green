@@ -448,24 +448,30 @@ $('voice').onclick=async()=>{if(HF.on)return toast('Hands-free is on: say "Hey C
   try{const t=await transcribe(wav);HF.st('');if(!t)return toast('I did not catch that',true);const r=HF.findWake(t);send(r&&r.length>3?r:t)}catch(e){HF.st('Voice failed: '+e.message,true)}})}
  catch(e){$('voice').classList.remove('on');HF.st(micErr(e),true)}};
 
+/* ---------- voice diagnostics (no audio is stored; only short status lines, kept in server memory) ---------- */
+const VL={q:[],t:null,log(m){VL.q.push({t:new Date().toISOString().slice(11,23),m:String(m).slice(0,200)});if(VL.q.length>60)VL.q.shift();if(!VL.t)VL.t=setTimeout(VL.flush,2500)},
+ async flush(){VL.t=null;if(!VL.q.length)return;const ev=VL.q.splice(0);try{await fetch('/agent/voicelog',{method:'POST',keepalive:true,headers:{'Authorization':'Bearer '+$('user').value,'Content-Type':'application/json'},body:JSON.stringify({events:ev,ua:navigator.userAgent.slice(0,120)})})}catch{}}};
+window.addEventListener('error',e=>VL.log('JS error: '+e.message));
+
 /* ---------- microphone engine: record on speech, stop on silence, send WAV to NVIDIA for transcription ---------- */
 const MIC={ctx:null,stream:null,node:null,src:null,running:false,onseg:null,gate:null,buf:[],pre:[],cal:[],noise:.01,speaking:false,quiet:0,len:0,voice:0,
  async start(onseg){if(MIC.running)return;MIC.onseg=onseg;
-  const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,channelCount:1}});
+  const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
   const ctx=new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();
   const src=ctx.createMediaStreamSource(stream),node=ctx.createScriptProcessor(4096,1,1);
   Object.assign(MIC,{ctx,stream,src,node,running:true,buf:[],pre:[],cal:[],speaking:false,quiet:0,len:0,voice:0});
   node.onaudioprocess=e=>MIC.proc(new Float32Array(e.inputBuffer.getChannelData(0)));src.connect(node);node.connect(ctx.destination)},
- stop(){if(!MIC.running)return;MIC.running=false;try{MIC.node.disconnect();MIC.src.disconnect();MIC.stream.getTracks().forEach(t=>t.stop());MIC.ctx.close()}catch{}},
+ stop(){if(!MIC.running)return;MIC.running=false;const lv=$('cheery-lv');if(lv)lv.style.display='none';VL.log('mic stopped');try{MIC.node.disconnect();MIC.src.disconnect();MIC.stream.getTracks().forEach(t=>t.stop());MIC.ctx.close()}catch{}},
+ meter(rms,thr){MIC.peak=Math.max(MIC.peak||0,rms);const n=Date.now();if(n-(MIC.mt||0)<120)return;MIC.mt=n;let e=$('cheery-lv');if(!e){e=document.createElement('div');e.id='cheery-lv';e.style.cssText='position:fixed;left:50%;bottom:58px;transform:translateX(-50%);z-index:99;width:200px;height:8px;border-radius:6px;background:#2229;overflow:hidden';e.innerHTML='<div style="height:100%;width:0;background:#34d399;transition:width .1s"></div>';document.body.appendChild(e)}e.style.display='block';const b=e.firstChild;b.style.width=Math.min(100,rms/thr*40)+'%';b.style.background=rms>thr?'#34d399':'#64748b';if(n-(MIC.lt||0)>3000){MIC.lt=n;VL.log('level peak='+MIC.peak.toFixed(4)+' thr='+thr.toFixed(4));MIC.peak=0}},
  proc(x){if(!MIC.running)return;if(MIC.gate&&MIC.gate()){MIC.buf=[];MIC.pre=[];MIC.speaking=false;MIC.quiet=0;MIC.len=0;MIC.voice=0;return}
   let sum=0;for(let i=0;i<x.length;i++)sum+=x[i]*x[i];const rms=Math.sqrt(sum/x.length),dur=x.length/MIC.ctx.sampleRate;
-  if(MIC.cal.length<6){MIC.cal.push(rms);MIC.noise=Math.max(.006,MIC.cal.reduce((a,b)=>a+b,0)/MIC.cal.length);if(MIC.cal.length===6)MIC.onready&&MIC.onready();return}
-  const thr=Math.max(.018,MIC.noise*3.5);
-  if(rms>thr){if(!MIC.speaking){MIC.speaking=true;MIC.buf=[...MIC.pre];MIC.len=0;MIC.voice=0;MIC.onhear&&MIC.onhear()}MIC.buf.push(x);MIC.quiet=0;MIC.len+=dur;MIC.voice+=dur}
+  if(MIC.cal.length<6){MIC.cal.push(rms);MIC.noise=Math.max(.002,MIC.cal.reduce((a,b)=>a+b,0)/MIC.cal.length);if(MIC.cal.length===6){VL.log('mic calibrated noise='+MIC.noise.toFixed(4)+' rate='+MIC.ctx.sampleRate);MIC.onready&&MIC.onready()}return}
+  const thr=Math.max(.006,MIC.noise*3);MIC.meter(rms,thr);
+  if(rms>thr){if(!MIC.speaking){MIC.speaking=true;MIC.buf=[...MIC.pre];MIC.len=0;MIC.voice=0;VL.log('speech start');MIC.onhear&&MIC.onhear()}MIC.buf.push(x);MIC.quiet=0;MIC.len+=dur;MIC.voice+=dur}
   else if(MIC.speaking){MIC.buf.push(x);MIC.quiet+=dur;MIC.len+=dur}
   else{MIC.pre.push(x);if(MIC.pre.length>3)MIC.pre.shift();MIC.noise=MIC.noise*.95+rms*.05}
   if(MIC.speaking&&(MIC.quiet>1.0||MIC.len>14)){const buf=MIC.buf,v=MIC.voice;MIC.buf=[];MIC.speaking=false;MIC.quiet=0;MIC.len=0;MIC.voice=0;
-   if(v>=.45)MIC.onseg(MIC.wav(buf));else MIC.onshort&&MIC.onshort()}},
+   VL.log('speech end voice='+v.toFixed(2)+'s');if(v>=.45)MIC.onseg(MIC.wav(buf));else{VL.log('too short, ignored');MIC.onshort&&MIC.onshort()}}},
  wav(chunks){const n=chunks.reduce((a,c)=>a+c.length,0),all=new Float32Array(n);let o=0;chunks.forEach(c=>{all.set(c,o);o+=c.length});
   const ratio=MIC.ctx.sampleRate/16000,m=Math.floor(n/ratio),pcm=new Int16Array(m);
   for(let i=0;i<m;i++){let a=Math.floor(i*ratio),b=Math.min(n,Math.floor((i+1)*ratio)),t=0;for(let j=a;j<b;j++)t+=all[j];const v=Math.max(-1,Math.min(1,t/Math.max(1,b-a)));pcm[i]=v<0?v*32768:v*32767}
@@ -479,8 +485,8 @@ const micErr=e=>e&&e.name==='NotAllowedError'?'Microphone is blocked. Click the 
 const HF={on:false,armed:0,rec:null,speaking:false,
  wake:/\b(?:hey|hay|hi|hello|okay|ok|a)[ ,]+(?:ch|sh|j)[aei]+[ae]?r+[aeiy]*\b[ ,.!?]*/i,
  say(text){if(!window.speechSynthesis)return;const t=String(text).replace(/https?:\/\/\S+/g,'the link shown on screen').replace(/[*_`#>]/g,'').replace(/\s+/g,' ').trim();
-  speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);const vv=VOICE.pick();if(vv){u.voice=vv;u.lang=vv.lang}else u.lang='en-US';u.rate=VOICE.rate;HF.speaking=true;
-  u.onend=u.onerror=()=>setTimeout(()=>{HF.speaking=false;if(HF.on)HF.st('🎙 Listening… say "Hey Cheery …"')},600);speechSynthesis.speak(u)},
+  speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);const vv=VOICE.pick();if(vv){u.voice=vv;u.lang=vv.lang}else u.lang='en-US';u.rate=VOICE.rate;HF.speaking=true;HF.until=Date.now()+Math.max(2500,t.length*95)+1500;VL.log('speaking '+t.length+' chars');
+  u.onend=u.onerror=()=>{HF.until=Date.now()+600;setTimeout(()=>{HF.speaking=false;if(HF.on)HF.st('🎙 Listening… say "Hey Cheery …"')},600)};speechSynthesis.speak(u)},
  lang(){const tz=(Intl.DateTimeFormat().resolvedOptions().timeZone||'');return localStorage.getItem('cheery_lang')||(/Calcutta|Kolkata/.test(tz)?'en-IN':(navigator.language||'en-US'))},
  lev(a,b){const d=Array.from({length:a.length+1},(_,i)=>[i,...Array(b.length).fill(0)]);for(let j=1;j<=b.length;j++)d[0][j]=j;for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return d[a.length][b.length]},
  /* returns the text AFTER the wake word, or null when no wake word was heard (tolerant of accents/mishearings) */
@@ -491,7 +497,7 @@ const HF={on:false,armed:0,rec:null,speaking:false,
  CMD:/^(please |can you |could you )?(book|schedule|set up|setup|arrange|cancel|reschedule|move|shift|add|remove|invite|what|whats|list|show|find|check|is |do i|when|who|how many)\b/i,
  handle(raw){const t=raw.trim();if(!t)return;
   if(S.busy){HF.st('⏳ Still working on your last request - ignored: "'+t+'"');return}
-  const rest=HF.findWake(t);
+  const rest=HF.findWake(t);VL.log('wake='+(rest!==null)+' busy='+S.busy+' armed='+(HF.armed>Date.now()));
   if(rest!==null){
    if(rest.length>3){HF.armed=0;HF.ack();HF.st('✅ Wake word heard. Sending: "'+rest+'"');send(rest)}
    else{HF.armed=Date.now()+10000;HF.ack();HF.st('🎙 Yes? Tell me what to schedule…')}}
@@ -502,11 +508,11 @@ const HF={on:false,armed:0,rec:null,speaking:false,
  st(t,bad){let e=$('cheery-st');if(!e){e=document.createElement('div');e.id='cheery-st';e.style.cssText='position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:99;padding:8px 16px;border-radius:20px;font-size:13px;background:#101828ee;color:#fff;max-width:92vw;box-shadow:0 4px 18px #0006';document.body.appendChild(e)}e.style.background=bad?'#b42318ee':'#101828ee';e.style.display=t?'block':'none';e.textContent=t||''},
  async listen(){if(!HF.on||MIC.running)return;
   MIC.onready=()=>HF.on&&HF.st('🎙 Listening… say "Hey Cheery, book a call with Rahul tomorrow at 10"');MIC.onhear=()=>HF.st('🗣 Hearing you…');MIC.onshort=()=>HF.st('🎙 Listening…');
-  MIC.gate=()=>HF.speaking||S.busy;
-  try{HF.st('🎙 Starting microphone…');await MIC.start(async wav=>{HF.st('📝 Transcribing…');try{const t=await transcribe(wav);if(!t){HF.st('🎙 Listening…');return}HF.st('👂 Heard: '+t);HF.handle(t)}catch(e){HF.st('Voice failed: '+e.message,true)}})}
-  catch(e){HF.set(false);HF.st(micErr(e),true);toast(micErr(e),true)}},
+  MIC.gate=()=>(HF.speaking&&Date.now()<HF.until)||S.busy;
+  try{HF.st('🎙 Starting microphone…');await MIC.start(async wav=>{HF.st('📝 Transcribing…');try{const t=await transcribe(wav);VL.log('transcript: '+t);if(!t){HF.st('🎙 Listening…');return}HF.st('👂 Heard: '+t);HF.handle(t)}catch(e){VL.log('transcribe failed: '+e.message);HF.st('Voice failed: '+e.message,true)}})}
+  catch(e){VL.log('mic start failed: '+e.name+' '+e.message);HF.set(false);HF.st(micErr(e),true);toast(micErr(e),true)}},
  set(on){HF.on=on;const b=$('cheery');b.classList.toggle('on',on);b.style.opacity=on?'1':'.6';localStorage.setItem('cheery',on?'1':'0');
-  if(on){HF.listen()}else{MIC.stop();speechSynthesis&&speechSynthesis.cancel();HF.speaking=false;HF.st('')}}};
+  if(on){VL.log('hands-free on');HF.listen()}else{MIC.stop();speechSynthesis&&speechSynthesis.cancel();HF.speaking=false;HF.st('')}}};
 $('cheery').style.opacity='.6';
 $('cheery').onclick=()=>{if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return toast('Microphone is not available here. Use Chrome on https:// or localhost.',true);
  HF.set(!HF.on);if(HF.on){toast('Listening - say "Hey Cheery, book a call with Rahul tomorrow at 10"');HF.say('Hi, I am Cheery. Say hey Cheery, then tell me what to schedule.')}};

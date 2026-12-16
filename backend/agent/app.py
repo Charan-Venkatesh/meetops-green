@@ -21,6 +21,14 @@ from .llm import LLMProvider, NvidiaLLM
 STATIC = pathlib.Path(__file__).resolve().parent.parent / "static"
 
 
+class VoiceLogIn(BaseModel):
+    events: list[dict] = Field(default_factory=list, max_length=80)
+    ua: str = ""
+
+
+_VOICE_LOG: dict[int, list] = {}          # in-memory only (last ~200 status lines per user); never persisted
+
+
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     conversation_id: str | None = None
@@ -59,6 +67,19 @@ def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
             raise ValidationError("recording is too long")
         names = [x["name"].split()[0] for x in await db.rw.fetch("SELECT name FROM users")]
         return {"text": await transcribe(wav, who.user_id, get_settings(), names)}
+
+    @r.post("/agent/voicelog")
+    async def voicelog_post(body: VoiceLogIn, c: C):
+        log = _VOICE_LOG.setdefault(c[0].user_id, [])
+        log.extend({"t": str(e.get("t", ""))[:20], "m": str(e.get("m", ""))[:200]} for e in body.events[:80])
+        del log[:-200]
+        if body.ua:
+            log.append({"t": "", "m": "UA: " + body.ua[:120]})
+        return {"ok": True}
+
+    @r.get("/agent/voicelog")
+    async def voicelog_get(c: C):
+        return {"events": _VOICE_LOG.get(c[0].user_id, [])[-200:]}
 
     @r.get("/agent/sessions")
     async def sessions(c: C):
