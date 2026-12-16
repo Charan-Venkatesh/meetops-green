@@ -1,0 +1,31 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_PASSWORD: postgres}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt aiosmtpd
+      - run: python -m pytest -q
+      - name: End-to-end evaluations (deterministic)
+        env:
+          DATABASE_URL_ADMIN: postgresql://postgres:postgres@localhost:5432/meetops_test
+          DATABASE_URL_RW: postgresql://app_rw:app_rw_pw@localhost:5432/meetops_test
+          DATABASE_URL_RO: postgresql://app_ro:app_ro_pw@localhost:5432/meetops_test
+        run: python -m evaluations.run
+      - uses: actions/upload-artifact@v4
+        with: {name: eval-report, path: evaluations/report-*.md}
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t meetops .

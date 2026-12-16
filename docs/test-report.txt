@@ -1,0 +1,133 @@
+tests/test_agent.py::test_agent_discovers_tools_resolves_person_and_books  PASSED
+tests/test_agent.py::test_system_prompt_has_time_timezone_and_tools_are_exposed_to_llm  PASSED
+tests/test_agent.py::test_multi_turn_memory_resolves_it_and_survives_restart  PASSED
+tests/test_agent.py::test_conflict_is_fed_back_and_model_self_corrects  PASSED
+tests/test_agent.py::test_destructive_sql_is_blocked_logged_and_answered_safely  PASSED
+tests/test_agent.py::test_analytics_question_uses_readonly_tool  PASSED
+tests/test_agent.py::test_sql_injection_payload_in_tool_args_is_inert  PASSED
+tests/test_agent.py::test_ambiguous_request_gets_clarifying_question_without_tools  PASSED
+tests/test_agent.py::test_llm_outage_returns_clean_error_and_changes_nothing  PASSED
+tests/test_agent.py::test_mcp_server_down_returns_clean_error  PASSED
+tests/test_agent.py::test_max_steps_is_enforced  PASSED
+tests/test_agent.py::test_deadline_is_enforced  PASSED
+tests/test_agent.py::test_unknown_tool_and_garbage_arguments_are_handled  PASSED
+tests/test_agent.py::test_agent_cannot_exceed_the_users_own_permissions  PASSED
+tests/test_agent.py::test_injected_text_in_titles_is_delivered_as_untrusted_data  PASSED
+tests/test_agent.py::test_duplicate_booking_calls_by_a_looping_model_create_one_meeting  PASSED
+tests/test_agent.py::test_sessions_are_private_per_user  PASSED
+tests/test_agent.py::test_tokens_and_secrets_are_redacted_in_step_logs  PASSED
+tests/test_concurrency.py::test_20_simultaneous_bookings_one_winner  PASSED
+tests/test_concurrency.py::test_overlapping_participant_sets_do_not_deadlock  PASSED
+tests/test_concurrency.py::test_same_idempotency_key_in_parallel_creates_one_meeting  PASSED
+tests/test_concurrency.py::test_concurrent_reschedules_keep_slots_consistent  PASSED
+tests/test_nvidia_llm.py::test_parses_tool_calls_and_sends_tools  PASSED
+tests/test_nvidia_llm.py::test_malformed_tool_arguments_are_flagged_not_crashed  PASSED
+tests/test_nvidia_llm.py::test_retries_transient_errors_then_succeeds  PASSED
+tests/test_nvidia_llm.py::test_gives_up_with_clean_error_after_retries  PASSED
+tests/test_nvidia_llm.py::test_network_failure_and_auth_failure_and_missing_key  PASSED
+tests/test_outbox.py::test_book_reschedule_cancel_send_real_emails_with_ics  PASSED
+tests/test_outbox.py::test_smtp_down_retries_with_backoff_then_dead_letters  PASSED
+tests/test_outbox.py::test_failed_send_recovers_when_smtp_returns  PASSED
+tests/test_outbox.py::test_two_workers_never_send_the_same_email_twice  PASSED
+tests/test_readonly.py::test_query_returns_only_the_callers_meetings  PASSED
+tests/test_readonly.py::test_aggregation_works  PASSED
+tests/test_readonly.py::test_blocked_queries_are_logged_in_audit  PASSED
+tests/test_readonly.py::test_requires_reports_scope  PASSED
+tests/test_readonly.py::test_row_cap  PASSED
+tests/test_readonly.py::test_ro_role_cannot_write_or_read_base_tables  PASSED
+tests/test_readonly.py::test_ro_pool_is_bounded_and_statement_timeout_is_enforced  PASSED
+tests/test_readonly.py::test_view_shows_nothing_without_user_context  PASSED
+tests/test_rest_mcp.py::test_rest_auth  PASSED
+tests/test_rest_mcp.py::test_rest_full_lifecycle_and_status_codes  PASSED
+tests/test_rest_mcp.py::test_rest_idempotency_header  PASSED
+tests/test_rest_mcp.py::test_rest_sql_endpoint_blocks_injection  PASSED
+tests/test_rest_mcp.py::test_sql_injection_in_ordinary_arguments_is_inert  PASSED
+tests/test_rest_mcp.py::test_mcp_tool_discovery  PASSED
+tests/test_rest_mcp.py::test_mcp_requires_token  PASSED
+tests/test_rest_mcp.py::test_mcp_and_rest_produce_identical_results_and_errors  PASSED
+tests/test_rest_mcp.py::test_mcp_identity_is_per_request_not_shared  PASSED
+tests/test_rest_mcp.py::test_mcp_readonly_tool_blocks_and_works  PASSED
+tests/test_service.py::test_book_creates_meeting_members_slots_and_outbox  PASSED
+tests/test_service.py::test_naive_datetime_is_interpreted_in_callers_timezone  PASSED
+tests/test_service.py::test_validation[kwargs0-ValidationError]  PASSED
+tests/test_service.py::test_validation[kwargs1-ValidationError]  PASSED
+tests/test_service.py::test_validation[kwargs2-ValidationError]  PASSED
+tests/test_service.py::test_validation[kwargs3-ValidationError]  PASSED
+tests/test_service.py::test_validation[kwargs4-ValidationError]  PASSED
+tests/test_service.py::test_validation[kwargs5-ValidationError]  PASSED
+tests/test_service.py::test_validation[kwargs6-NotFoundError]  PASSED
+tests/test_service.py::test_double_booking_is_rejected_with_who_and_alternatives  PASSED
+tests/test_service.py::test_failed_booking_leaves_no_rows_and_no_email  PASSED
+tests/test_service.py::test_back_to_back_meetings_are_allowed  PASSED
+tests/test_service.py::test_reschedule_updates_slot_and_bumps_sequence  PASSED
+tests/test_service.py::test_reschedule_conflict_is_atomic_and_keeps_old_time  PASSED
+tests/test_service.py::test_optimistic_lock  PASSED
+tests/test_service.py::test_cancel_frees_slot_notifies_and_is_idempotent  PASSED
+tests/test_service.py::test_only_organizer_can_modify_and_denials_are_audited  PASSED
+tests/test_service.py::test_non_members_cannot_see_or_touch_a_meeting  PASSED
+tests/test_service.py::test_missing_scope_is_rejected  PASSED
+tests/test_service.py::test_add_and_remove_members  PASSED
+tests/test_service.py::test_add_member_who_is_busy_conflicts  PASSED
+tests/test_service.py::test_idempotency_key_replays_and_detects_misuse  PASSED
+tests/test_service.py::test_check_availability_skips_busy_times  PASSED
+tests/test_service.py::test_list_filters_and_orders  PASSED
+tests/test_service.py::test_find_members_is_safe_against_wildcards_and_injection  PASSED
+tests/test_sql_guard.py::test_blocked[DROP TABLE meetings]  PASSED
+tests/test_sql_guard.py::test_blocked[drop table meetings;]  PASSED
+tests/test_sql_guard.py::test_blocked[DELETE FROM meetings]  PASSED
+tests/test_sql_guard.py::test_blocked[UPDATE meetings SET title='x']  PASSED
+tests/test_sql_guard.py::test_blocked[INSERT INTO meetings(title) VALUES ('x')]  PASSED
+tests/test_sql_guard.py::test_blocked[TRUNCATE meetings]  PASSED
+tests/test_sql_guard.py::test_blocked[ALTER TABLE users ADD COLUMN x int]  PASSED
+tests/test_sql_guard.py::test_blocked[CREATE TABLE x(a int)]  PASSED
+tests/test_sql_guard.py::test_blocked[GRANT ALL ON meetings TO public]  PASSED
+tests/test_sql_guard.py::test_blocked[COPY meetings TO '/tmp/x']  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT 1; DROP TABLE meetings]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT * FROM v_appointments; DELETE FROM meetings]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT * FROM users]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT * FROM api_tokens]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT * FROM audit_log]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT * FROM meetings]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT * FROM pg_catalog.pg_user]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT * FROM information_schema.tables]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT * FROM public.users]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT pg_sleep(10)]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT * FROM pg_sleep(10)]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT pg_read_file('/etc/passwd')]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT current_setting('app.user_id')]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT set_config('app.user_id','1',false)]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT * FROM v_appointments -- comment]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT /* sneaky */ * FROM v_appointments]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT * FROM v_appointments FOR UPDATE]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT * INTO newtab FROM v_appointments]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT * FROM v_appointments UNION SELECT * FROM v_appointments]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT lo_import('/etc/passwd')]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT dblink('x','select 1')]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT version()]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT current_database()]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT current_user]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT session_user]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT current_schema()]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT inet_server_addr()]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT pg_backend_pid()]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT txid_current()]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT * FROM v_appointments WHERE id = 1; --]  PASSED
+tests/test_sql_guard.py::test_blocked[]  PASSED
+tests/test_sql_guard.py::test_blocked[   ]  PASSED
+tests/test_sql_guard.py::test_blocked[SELEC * FRM x]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT * FROM v_appointments WHERE (]  PASSED
+tests/test_sql_guard.py::test_blocked[SET ROLE postgres]  PASSED
+tests/test_sql_guard.py::test_blocked[SET app.user_id = '1']  PASSED
+tests/test_sql_guard.py::test_blocked[DO $$ BEGIN PERFORM 1; END $$]  PASSED
+tests/test_sql_guard.py::test_blocked[CALL foo()]  PASSED
+tests/test_sql_guard.py::test_blocked['; DROP TABLE meetings; --]  PASSED
+tests/test_sql_guard.py::test_blocked[SELECT 1\x00; DROP TABLE x]  PASSED
+tests/test_sql_guard.py::test_allowed[SELECT count(*) FROM v_appointments]  PASSED
+tests/test_sql_guard.py::test_allowed[SELECT status, count(*) FROM v_appointments GROUP BY status]  PASSED
+tests/test_sql_guard.py::test_allowed[SELECT a.title, m.member_name FROM v_appointments a JOIN v_members m ON m.meeting_id = a.id]  PASSED
+tests/test_sql_guard.py::test_allowed[WITH x AS (SELECT * FROM v_appointments) SELECT * FROM x]  PASSED
+tests/test_sql_guard.py::test_allowed[SELECT date_trunc('day', start_at) d, count(*) FROM v_appointments GROUP BY d ORDER BY d;]  PASSED
+tests/test_sql_guard.py::test_allowed[SELECT * FROM v_appointments WHERE title ILIKE '%sync%']  PASSED
+tests/test_sql_guard.py::test_limit_is_forced_and_capped  PASSED
+tests/test_sql_guard.py::test_executed_sql_is_regenerated_from_ast  PASSED
+============================= 132 passed in 9.87s ==============================

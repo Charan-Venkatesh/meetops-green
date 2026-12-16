@@ -1,0 +1,64 @@
+# docker compose up --build
+# api: http://localhost:8000/docs   mcp: http://localhost:8001/mcp   agent+console: http://localhost:8002
+# mail inbox (Mailpit): http://localhost:8025
+x-app: &app
+  build: .
+  env_file: [{path: .env, required: false}]
+  environment: &env
+    DATABASE_URL_RW: postgresql://app_rw:${APP_RW_PASSWORD:-app_rw_pw}@db:5432/meetops
+    DATABASE_URL_RO: postgresql://app_ro:${APP_RO_PASSWORD:-app_ro_pw}@db:5432/meetops
+    DATABASE_URL_ADMIN: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/meetops
+    APP_RW_PASSWORD: ${APP_RW_PASSWORD:-app_rw_pw}
+    APP_RO_PASSWORD: ${APP_RO_PASSWORD:-app_ro_pw}
+    SMTP_HOST: mailpit
+    SMTP_PORT: "1025"
+    SEED_DEMO: ${SEED_DEMO:-true}
+    MCP_URL: http://mcp-server:8001/mcp
+    NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+    NVIDIA_MODEL: ${NVIDIA_MODEL:-meta/llama-3.3-70b-instruct}
+
+services:
+  db:
+    image: postgres:16
+    environment: {POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-postgres}", POSTGRES_DB: meetops}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U postgres -d meetops"], interval: 3s, timeout: 3s, retries: 20}
+
+  migrate:                     # one-shot: schema + roles + views (+ demo seed)
+    <<: *app
+    command: python -m backend.migrate
+    depends_on: {db: {condition: service_healthy}}
+    restart: "no"
+
+  api:                         # container 2: REST API (+ outbox email worker)
+    <<: *app
+    command: uvicorn backend.api.app:create_app --factory --host 0.0.0.0 --port 8000
+    environment: {<<: *env, RUN_OUTBOX_WORKER: "true"}
+    ports: ["8000:8000"]
+    depends_on: {migrate: {condition: service_completed_successfully}}
+    healthcheck: {test: ["CMD", "python", "-c", "import urllib.request as u;u.urlopen('http://localhost:8000/ready')"], interval: 10s, retries: 5}
+
+  mcp-server:                  # container 3: MCP server (streamable HTTP)
+    <<: *app
+    command: python -m backend.mcp_server.main
+    environment: {<<: *env, PORT: "8001"}
+    ports: ["8001:8001"]
+    depends_on: {migrate: {condition: service_completed_successfully}}
+
+  agent:                       # container 4: agent runtime (talks to MCP as a real MCP client) + console UI
+    <<: *app
+    command: uvicorn backend.agent.app:create_agent_app --factory --host 0.0.0.0 --port 8002
+    ports: ["8002:8002"]
+    depends_on: [mcp-server]
+
+  mailpit:                     # local SMTP sink with a web inbox
+    image: axllent/mailpit
+    ports: ["8025:8025"]
+
+  evals:                       # docker compose run --rm evals
+    <<: *app
+    profiles: [tools]
+    command: python -m evaluations.run --mcp-url http://mcp-server:8001/mcp --reset-app-db
+    depends_on: [mcp-server]
+
+volumes: {pgdata: {}}
