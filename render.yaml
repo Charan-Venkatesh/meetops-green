@@ -13,7 +13,7 @@ services:
     plan: free              # free web services sleep after 15 min idle (first request takes ~1 min)
     healthCheckPath: /ready
     # migrate is idempotent (advisory-locked): creates schema, app_rw/app_ro roles, views, optional demo seed
-    dockerCommand: sh -c "python -m backend.migrate && python -m backend.main"
+    dockerCommand: sh start.sh
     envVars:
       - key: DATABASE_URL_ADMIN
         fromDatabase: {name: meetops-db, property: connectionString}
