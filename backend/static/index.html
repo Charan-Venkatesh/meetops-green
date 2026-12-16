@@ -452,9 +452,9 @@ const HF={on:false,armed:0,rec:null,speaking:false,
   u.onend=u.onerror=()=>{HF.speaking=false;if(HF.on)HF.listen()};speechSynthesis.speak(u)},
  handle(raw){const t=raw.trim();if(!t||S.busy)return;const m=t.match(HF.wake);
   if(m){const rest=t.slice(m.index+m[0].length).trim();
-   if(rest){HF.armed=0;HF.ack();send(rest)}else{HF.armed=Date.now()+8000;HF.ack();HF.say('Yes? I am listening.')}}
+   if(rest){HF.armed=0;HF.ack();send(rest)}else{HF.armed=Date.now()+10000;HF.ack();HF.st('🎙 Yes? Tell me what to schedule…')}}
   else if(HF.armed>Date.now()){HF.armed=0;HF.ack();send(t)}},
- ack(){$('cheery').classList.add('on')},
+ ack(){$('cheery').classList.add('on');try{const a=HF.ac||(HF.ac=new (window.AudioContext||window.webkitAudioContext)()),o=a.createOscillator(),g=a.createGain();o.frequency.value=880;g.gain.value=.08;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.12)}catch{}},
  st(t,bad){let e=$('cheery-st');if(!e){e=document.createElement('div');e.id='cheery-st';e.style.cssText='position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:99;padding:8px 16px;border-radius:20px;font-size:13px;background:#101828ee;color:#fff;max-width:92vw;box-shadow:0 4px 18px #0006';document.body.appendChild(e)}e.style.background=bad?'#b42318ee':'#101828ee';e.style.display=t?'block':'none';e.textContent=t||''},
  listen(){if(!HF.on||HF.speaking||HF.rec)return;const r=new SR();r.lang='en-US';r.continuous=true;r.interimResults=true;HF.rec=r;r.onstart=()=>HF.st('🎙 Listening… say "Hey Cheery, book a call with Rahul tomorrow at 10"');
   r.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;HF.st('👂 Heard: '+t);if(e.results[i].isFinal)HF.handle(t)}};
@@ -501,7 +501,7 @@ async function renderGmail(){const el=$('gmail-card');let st;try{st=(await api('
  if(off)off.onclick=async()=>{if(!confirm('Disconnect Gmail? Invites will use the default mail server again.'))return;await api('/connectors/google',{method:'DELETE'});toast('Gmail disconnected');renderGmail()}}
 const VOICE={get name(){return localStorage.getItem('cheery_voice')||''},get rate(){return +(localStorage.getItem('cheery_rate')||1.02)},
  list(){return (window.speechSynthesis?speechSynthesis.getVoices():[]).filter(v=>/^en/i.test(v.lang))},
- pick(){const l=VOICE.list();return l.find(v=>v.name===VOICE.name)||l.find(v=>/samantha|google uk english female|aria|jenny/i.test(v.name))||l[0]||null}};
+ pick(){const l=VOICE.list().sort((a,b)=>(b.localService-a.localService)||a.name.localeCompare(b.name));if(!l.length)return null;let v=l.find(x=>x.name===VOICE.name);if(!v){v=l.find(x=>/samantha|google uk english female|aria|jenny|karen|serena/i.test(x.name))||l[0];localStorage.setItem('cheery_voice',v.name)}return v}};
 function renderVoice(){const el=$('voice-card');if(!window.speechSynthesis){el.innerHTML='<div class="card-h">Voice</div><div class="empty">Speech is not supported in this browser.</div>';return}
  const vs=VOICE.list(),cur=VOICE.pick();
  el.innerHTML=`<div class="card-h">Cheery's voice</div><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
