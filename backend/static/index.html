@@ -450,13 +450,26 @@ const HF={on:false,armed:0,rec:null,speaking:false,
  say(text){if(!window.speechSynthesis)return;const t=String(text).replace(/https?:\/\/\S+/g,'the link shown on screen').replace(/[*_`#>]/g,'').replace(/\s+/g,' ').trim();
   speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);const vv=VOICE.pick();if(vv){u.voice=vv;u.lang=vv.lang}else u.lang='en-US';u.rate=VOICE.rate;HF.speaking=true;try{HF.rec&&HF.rec.stop()}catch{}
   u.onend=u.onerror=()=>{HF.speaking=false;if(HF.on)HF.listen()};speechSynthesis.speak(u)},
- handle(raw){const t=raw.trim();if(!t||S.busy)return;const m=t.match(HF.wake);
-  if(m){const rest=t.slice(m.index+m[0].length).trim();
-   if(rest){HF.armed=0;HF.ack();send(rest)}else{HF.armed=Date.now()+10000;HF.ack();HF.st('🎙 Yes? Tell me what to schedule…')}}
-  else if(HF.armed>Date.now()){HF.armed=0;HF.ack();send(t)}},
+ lang(){const tz=(Intl.DateTimeFormat().resolvedOptions().timeZone||'');return localStorage.getItem('cheery_lang')||(/Calcutta|Kolkata/.test(tz)?'en-IN':(navigator.language||'en-US'))},
+ lev(a,b){const d=Array.from({length:a.length+1},(_,i)=>[i,...Array(b.length).fill(0)]);for(let j=1;j<=b.length;j++)d[0][j]=j;for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return d[a.length][b.length]},
+ /* returns the text AFTER the wake word, or null when no wake word was heard (tolerant of accents/mishearings) */
+ findWake(t){const w=t.toLowerCase().replace(/[^a-z0-9':.@ -]/g,' ').split(/\s+/).filter(Boolean);
+  for(let i=0;i<Math.min(w.length,4);i++){const x=w[i];
+   if(/^(cheri|cherry|cherie|cherri|sherry|sheri|chari|charity|cheeri|chiri|chery|shari|cheeri|cheerie|cherrie|chirpy|cheesy)$/.test(x)||(x.length>=4&&HF.lev(x,'cheery')<=1))return w.slice(i+1).join(' ')}
+  return null},
+ CMD:/^(please |can you |could you )?(book|schedule|set up|setup|arrange|cancel|reschedule|move|shift|add|remove|invite|what|whats|list|show|find|check|is |do i|when|who|how many)\b/i,
+ handle(raw){const t=raw.trim();if(!t)return;
+  if(S.busy){HF.st('⏳ Still working on your last request - ignored: "'+t+'"');return}
+  const rest=HF.findWake(t);
+  if(rest!==null){
+   if(rest.length>3){HF.armed=0;HF.ack();HF.st('✅ Wake word heard. Sending: "'+rest+'"');send(rest)}
+   else{HF.armed=Date.now()+10000;HF.ack();HF.st('🎙 Yes? Tell me what to schedule…')}}
+  else if(HF.armed>Date.now()){HF.armed=0;HF.ack();HF.st('✅ Sending: "'+t+'"');send(t)}
+  else if(HF.CMD.test(t)){HF.ack();HF.st('✅ Sounds like a request. Sending: "'+t+'"');send(t)}
+  else HF.st('🙈 Heard "'+t+'" - no wake word. Say "Hey Cheery" first.')},
  ack(){$('cheery').classList.add('on');try{const a=HF.ac||(HF.ac=new (window.AudioContext||window.webkitAudioContext)()),o=a.createOscillator(),g=a.createGain();o.frequency.value=880;g.gain.value=.08;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.12)}catch{}},
  st(t,bad){let e=$('cheery-st');if(!e){e=document.createElement('div');e.id='cheery-st';e.style.cssText='position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:99;padding:8px 16px;border-radius:20px;font-size:13px;background:#101828ee;color:#fff;max-width:92vw;box-shadow:0 4px 18px #0006';document.body.appendChild(e)}e.style.background=bad?'#b42318ee':'#101828ee';e.style.display=t?'block':'none';e.textContent=t||''},
- listen(){if(!HF.on||HF.speaking||HF.rec)return;const r=new SR();r.lang='en-US';r.continuous=true;r.interimResults=true;HF.rec=r;r.onstart=()=>HF.st('🎙 Listening… say "Hey Cheery, book a call with Rahul tomorrow at 10"');
+ listen(){if(!HF.on||HF.speaking||HF.rec)return;const r=new SR();r.lang=HF.lang();r.continuous=true;r.interimResults=true;HF.rec=r;r.onstart=()=>HF.st('🎙 Listening… say "Hey Cheery, book a call with Rahul tomorrow at 10"');
   r.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;HF.st('👂 Heard: '+t);if(e.results[i].isFinal)HF.handle(t)}};
   r.onerror=e=>{const m={'not-allowed':'Microphone blocked. Open http://localhost:8000 in Chrome or Edge (not an embedded browser) and click Allow for the microphone.','service-not-allowed':'Speech service blocked in this browser. Use Chrome or Edge.','audio-capture':'No microphone found. Check System Settings > Sound > Input.','network':'Chrome could not reach its speech service. Check your internet connection.'}[e.error];
    if(m){HF.set(false);HF.st(m,true);toast(m,true)}};
