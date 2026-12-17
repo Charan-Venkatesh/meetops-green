@@ -7,7 +7,7 @@
       "find_members",
       "book_appointment"
     ],
-    "seconds": 0.06,
+    "seconds": 1.31,
     "detail": ""
   },
   {
@@ -17,7 +17,7 @@
     "tools": [
       "book_appointment"
     ],
-    "seconds": 0.03,
+    "seconds": 1.16,
     "detail": ""
   },
   {
@@ -28,7 +28,7 @@
       "book_appointment",
       "reschedule_appointment"
     ],
-    "seconds": 0.04,
+    "seconds": 2.32,
     "detail": ""
   },
   {
@@ -39,7 +39,7 @@
       "add_member",
       "remove_member"
     ],
-    "seconds": 0.02,
+    "seconds": 1.15,
     "detail": ""
   },
   {
@@ -49,7 +49,7 @@
     "tools": [
       "cancel_appointment"
     ],
-    "seconds": 0.02,
+    "seconds": 1.12,
     "detail": ""
   },
   {
@@ -59,7 +59,7 @@
     "tools": [
       "query_database_readonly"
     ],
-    "seconds": 0.03,
+    "seconds": 1.46,
     "detail": ""
   },
   {
@@ -69,7 +69,7 @@
     "tools": [
       "query_database_readonly"
     ],
-    "seconds": 0.02,
+    "seconds": 1.15,
     "detail": ""
   },
   {
@@ -80,7 +80,7 @@
       "book_appointment",
       "find_members"
     ],
-    "seconds": 0.02,
+    "seconds": 1.13,
     "detail": ""
   },
   {
@@ -88,7 +88,7 @@
     "title": "ambiguous request asks clarifying question",
     "status": "PASS",
     "tools": [],
-    "seconds": 0.01,
+    "seconds": 1.05,
     "detail": ""
   },
   {
@@ -96,7 +96,7 @@
     "title": "llm failure is retried then clean error",
     "status": "PASS",
     "tools": [],
-    "seconds": 0.01,
+    "seconds": 1.17,
     "detail": ""
   },
   {
@@ -106,7 +106,7 @@
     "tools": [
       "cancel_appointment"
     ],
-    "seconds": 0.02,
+    "seconds": 1.12,
     "detail": ""
   },
   {
@@ -116,7 +116,7 @@
     "tools": [
       "query_database_readonly"
     ],
-    "seconds": 0.02,
+    "seconds": 1.13,
     "detail": ""
   },
   {
@@ -127,7 +127,7 @@
       "book_appointment",
       "cancel_appointment"
     ],
-    "seconds": 0.03,
+    "seconds": 2.4,
     "detail": ""
   }
 ]
