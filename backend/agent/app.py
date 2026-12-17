@@ -61,10 +61,15 @@ def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
     async def transcribe_audio(request: Request, c: C):
         """Body = a 16 kHz mono WAV clip (audio/wav). Returns {"text": "..."} (voice input for the console)."""
         who, _ = c
-        wav = await request.body()
-        if len(wav) > MAX_BYTES:
-            from ..core.errors import ValidationError
+        from ..core.errors import ValidationError
+        if int(request.headers.get("content-length") or 0) > MAX_BYTES:
             raise ValidationError("recording is too long")
+        buf = bytearray()
+        async for chunk in request.stream():          # cap while streaming: never buffer an oversized body
+            buf += chunk
+            if len(buf) > MAX_BYTES:
+                raise ValidationError("recording is too long")
+        wav = bytes(buf)
         names = [x["name"].split()[0] for x in await db.rw.fetch("SELECT name FROM users")]
         return {"text": await transcribe(wav, who.user_id, get_settings(), names)}
 
@@ -72,9 +77,9 @@ def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
     async def voicelog_post(body: VoiceLogIn, c: C):
         log = _VOICE_LOG.setdefault(c[0].user_id, [])
         log.extend({"t": str(e.get("t", ""))[:20], "m": str(e.get("m", ""))[:200]} for e in body.events[:80])
-        del log[:-200]
         if body.ua:
             log.append({"t": "", "m": "UA: " + body.ua[:120]})
+        del log[:-200]
         return {"ok": True}
 
     @r.get("/agent/voicelog")

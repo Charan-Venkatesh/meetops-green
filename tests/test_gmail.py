@@ -158,3 +158,24 @@ async def test_gmail_failure_is_retried_not_lost(db, alice):
     await w.process_once()
     row = await db.rw.fetchrow("SELECT status, attempts, last_error FROM notification_outbox")
     assert row["status"] == "pending" and row["attempts"] == 1 and "Gmail send failed" in row["last_error"]
+
+
+async def test_callback_rejects_flow_not_started_in_this_browser(db, alice, monkeypatch):
+    """Login-CSRF guard: a callback whose state nonce does not match the browser's cookie is refused."""
+    from fastapi import FastAPI
+    from backend.api import connectors
+    monkeypatch.setattr(connectors, "GoogleConnector", lambda d: GoogleConnector(d, settings()))
+    app = FastAPI()
+    app.include_router(connectors.build_connector_router(db))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        h = {"Authorization": "Bearer demo-alice-token"}
+        url = (await c.post("/connectors/google/start", headers=h)).json()["url"]
+        state = dict(x.split("=", 1) for x in url.split("?", 1)[1].split("&"))["state"]
+        # victim's browser: no cookie -> refused, nothing stored
+        r = await c.get("/connectors/google/callback", params={"code": "x", "state": state}, follow_redirects=False)
+        assert "google=error" in r.headers["location"]
+        # attacker's cookie does not match a different state
+        c.cookies.set("g_state", "wrong")
+        r = await c.get("/connectors/google/callback", params={"code": "x", "state": state}, follow_redirects=False)
+        assert "google=error" in r.headers["location"]
+        assert await db.rw.fetchval("SELECT count(*) FROM user_connectors") == 0
