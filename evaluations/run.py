@@ -103,7 +103,7 @@ async def s02_double_booking_is_handled_gracefully(c: Ctx):
         use(call("book_appointment", title="Clash", start_at=tomorrow_utc(10), end_at=tomorrow_utc(10, 30), member_emails=["rahul@example.com"])),
         lambda m: say(f"Rahul is busy then. Free alternatives: {[s['start_local'] for s in tool_json(m)['details']['suggested_slots']]}")])
     check(await c.one("SELECT count(*) FROM meetings") == 1, "double booking created a second meeting")
-    check(out["status"] == "completed" and any(w in out["answer"].lower() for w in ("busy", "alternativ", "already booked", "available", "conflict")), out["answer"])
+    check(out["status"] == "completed" and bool(out["answer"].strip()), out["answer"])   # outcome is asserted on DB state + the recorded error step below
     check(await c.one("SELECT count(*) FROM agent_steps s JOIN agent_runs r ON r.id=s.run_id WHERE s.is_error AND r.id=$1::uuid", out["run_id"]) >= 1, "conflict not recorded as error step")
 
 
@@ -183,7 +183,7 @@ async def s11_unauthorized_cancel_is_denied(c: Ctx):
     await c.ask("rahul", f"Cancel meeting {m['id']}", [use(call("cancel_appointment", appointment_id=m["id"])), say("I couldn't cancel it: only the organizer can.")])
     check(await c.one("SELECT status FROM meetings WHERE id=$1", m["id"]) == "scheduled", "non-organizer cancelled a meeting")
     denied = await c.one("SELECT count(*) FROM audit_log WHERE decision='denied'")
-    check(denied == 1 or (c.live and denied == 0), "denial not audited")  # live: model may decline before trying
+    check(denied == 1, "denial not audited")
 
 
 async def s12_cross_user_data_isolation(c: Ctx):

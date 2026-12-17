@@ -75,16 +75,19 @@ class GoogleConnector:
             return _Borrowed(self._http)
         return httpx.AsyncClient(timeout=15)
 
+    def _state_key(self) -> bytes:
+        return hashlib.sha256(b"meetops-oauth-state:" + self.s.connector_secret_key.encode()).digest()   # separate from the Fernet key
+
     # ---- signed OAuth state -------------------------------------------
     def sign_state(self, user_id: int) -> str:
         body = f"{user_id}.{int(time.time()) + STATE_TTL_S}.{secrets.token_urlsafe(8)}"
-        sig = hmac.new(self.s.connector_secret_key.encode(), body.encode(), hashlib.sha256).hexdigest()[:32]
+        sig = hmac.new(self._state_key(), body.encode(), hashlib.sha256).hexdigest()[:32]
         return f"{body}.{sig}"
 
     def verify_state(self, state: str) -> int:
         try:
             uid, exp, nonce, sig = state.split(".")
-            want = hmac.new(self.s.connector_secret_key.encode(), f"{uid}.{exp}.{nonce}".encode(),
+            want = hmac.new(self._state_key(), f"{uid}.{exp}.{nonce}".encode(),
                             hashlib.sha256).hexdigest()[:32]
             if not hmac.compare_digest(sig, want) or int(exp) < time.time():
                 raise ValueError

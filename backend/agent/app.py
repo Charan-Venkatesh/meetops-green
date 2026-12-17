@@ -70,11 +70,12 @@ def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
             if len(buf) > MAX_BYTES:
                 raise ValidationError("recording is too long")
         wav = bytes(buf)
-        names = [x["name"].split()[0] for x in await db.rw.fetch("SELECT name FROM users")]
-        return {"text": await transcribe(wav, who.user_id, get_settings(), names)}
+        return {"text": await transcribe(wav, who.user_id, get_settings(), [who.name.split()[0]] if getattr(who, "name", "") else [])}
 
     @r.post("/agent/voicelog")
     async def voicelog_post(body: VoiceLogIn, c: C):
+        if c[0].user_id not in _VOICE_LOG and len(_VOICE_LOG) >= 100:
+            _VOICE_LOG.pop(next(iter(_VOICE_LOG)))          # bounded: evict the oldest user
         log = _VOICE_LOG.setdefault(c[0].user_id, [])
         log.extend({"t": str(e.get("t", ""))[:20], "m": str(e.get("m", ""))[:200]} for e in body.events[:80])
         if body.ua:
