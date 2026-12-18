@@ -75,11 +75,44 @@ def build_mcp(db: Database) -> FastMCP:
 
     @mcp.tool()
     async def book_appointment(title: str, start_at: str, end_at: str, member_emails: list[str] | None = None,
-                               idempotency_key: str | None = None) -> dict:
-        """Book a new meeting for the current user. Attendees are identified by email (use find_members first
-        if you only know a name). Returns the appointment with a join_url. Fails with 'conflict' (including
-        suggested_slots) if anyone is already busy."""
-        return await _run(appts.book(_who(), title, start_at, end_at, member_emails or [], idempotency_key))
+                               idempotency_key: str | None = None, group: str | None = None) -> dict:
+        """Book ONE meeting for everyone together. Attendees are identified by email (use find_members first
+        if you only know a name); `group` adds every member of a saved contact group. Returns the appointment
+        with a join_url and emails each attendee the invite. Fails with 'conflict' (including suggested_slots)
+        if anyone is already busy."""
+        return await _run(appts.book(_who(), title, start_at, end_at, member_emails or [], idempotency_key, group))
+
+    @mcp.tool()
+    async def book_separate_meetings(title: str, start_at: str, end_at: str, emails: list[str] | None = None,
+                                     group: str | None = None) -> dict:
+        """Book a SEPARATE one-to-one meeting with each person (own link and own email), back-to-back: the first
+        at start_at, each as long as end_at-start_at. Use when the user wants individual meetings, not a group call."""
+        return await _run(appts.book_separately(_who(), title, start_at, end_at, emails or [], group))
+
+    @mcp.tool()
+    async def import_contacts(contacts: list[dict]) -> dict:
+        """Add many people at once. contacts = [{"name": "...", "email": "..."}, ...]. Bad rows are reported."""
+        return await _run(appts.import_contacts(_who(), contacts))
+
+    @mcp.tool()
+    async def save_group(name: str, emails: list[str]) -> dict:
+        """Create a named group of the user's contacts (or add people to an existing group)."""
+        return await _run(appts.save_group(_who(), name, emails))
+
+    @mcp.tool()
+    async def list_groups() -> dict:
+        """List the user's contact groups with their members."""
+        return await _run(appts.list_groups(_who()))
+
+    @mcp.tool()
+    async def remove_group_members(name: str, emails: list[str]) -> dict:
+        """Remove people from a group (they stay in contacts)."""
+        return await _run(appts.remove_group_members(_who(), name, emails))
+
+    @mcp.tool()
+    async def delete_group(name: str) -> dict:
+        """Delete a group (contacts are kept). Only when the user explicitly asks."""
+        return await _run(appts.delete_group(_who(), name))
 
     @mcp.tool()
     async def cancel_appointment(appointment_id: int, reason: str | None = None) -> dict:

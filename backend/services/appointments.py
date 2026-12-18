@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import os
 import secrets
 from zoneinfo import ZoneInfo
 
@@ -12,13 +13,14 @@ import asyncpg
 
 from ..core.config import Settings, get_settings
 from ..core.db import Database
-from ..core.errors import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
+from ..core.errors import ConflictError, DomainError, NotFoundError, PermissionDeniedError, ValidationError
 from ..security.auth import Principal
 from .common import audited, jsonable, local_iso, to_utc
 
 MAX_DURATION = dt.timedelta(hours=8)
 MAX_ATTENDEES = 50
-MAX_CONTACTS = 20          # invitees one person may add
+MAX_CONTACTS = int(os.getenv("MAX_CONTACTS", "20"))          # invitees one person may add
+MAX_BULK = 200             # rows per bulk import / people per separate-meetings call
 SLOT_LOCK_NS = 727001       # advisory-lock namespace for per-user slot serialization
 WORK_START, WORK_END = 9, 18   # working hours (caller's timezone) for slot suggestions
 
@@ -176,8 +178,11 @@ class AppointmentService:
     # ------------------------------------------------------------------ commands
     @audited("appointment.book")
     async def book(self, actor: Principal, title: str, start_at, end_at, member_emails: list[str] | None = None,
-                   idempotency_key: str | None = None) -> dict:
+                   idempotency_key: str | None = None, group: str | None = None) -> dict:
+        """Book one meeting for everyone listed in member_emails and/or in the named contact group."""
         actor.require("appointments:write")
+        if group:
+            member_emails = list(member_emails or []) + await self._group_emails(actor, group)
         title = (title or "").strip()
         if not 1 <= len(title) <= 200:
             raise ValidationError("title must be 1-200 characters")
@@ -415,3 +420,122 @@ class AppointmentService:
                 raise ConflictError("contact has upcoming meetings; cancel or remove them from those first")
             await c.execute("UPDATE users SET removed_at=now() WHERE id=$1", row["id"])   # hidden, history kept
         return {"removed": addr}
+
+    # ------------------------------------------------------------------ bulk import, groups, separate meetings
+    @audited("contact.import")
+    async def import_contacts(self, actor: Principal, contacts: list[dict]) -> dict:
+        """Add many people at once. Each row: {name, email, timezone?}. Bad rows are reported, not fatal."""
+        actor.require("appointments:write")
+        if not contacts or len(contacts) > MAX_BULK:
+            raise ValidationError(f"send between 1 and {MAX_BULK} contacts")
+        added, existing, failed = [], [], []
+        for row in contacts:
+            email = str((row or {}).get("email", "")).strip().lower()
+            try:
+                r = await self.add_contact(actor, str((row or {}).get("name", "")).strip() or email.split("@")[0],
+                                           email, (row or {}).get("timezone"))
+                (added if r.get("created") else existing).append(r["email"])
+            except DomainError as e:
+                failed.append({"email": email, "reason": e.message})
+                if e.code == "conflict":      # contact limit reached: stop, the rest cannot fit either
+                    break
+        return {"added": added, "already_contacts": existing, "failed": failed,
+                "summary": f"{len(added)} added, {len(existing)} already present, {len(failed)} failed"}
+
+    @staticmethod
+    def _group_name(name: str) -> str:
+        name = (name or "").strip()
+        if not 1 <= len(name) <= 80:
+            raise ValidationError("group name must be 1-80 characters")
+        return name
+
+    async def _group_id(self, c, actor: Principal, name: str) -> int:
+        gid = await c.fetchval("SELECT id FROM contact_groups WHERE owner_id=$1 AND lower(name)=lower($2)",
+                               actor.user_id, self._group_name(name))
+        if gid is None:
+            raise NotFoundError(f"no group named '{name}'", missing=[name])
+        return gid
+
+    async def _group_emails(self, actor: Principal, name: str) -> list[str]:
+        async with self.db.rw.acquire() as c:
+            gid = await self._group_id(c, actor, name)
+            rows = await c.fetch("SELECT u.email FROM contact_group_members g JOIN users u ON u.id=g.user_id "
+                                 "WHERE g.group_id=$1 AND u.removed_at IS NULL ORDER BY u.name", gid)
+        if not rows:
+            raise ValidationError(f"group '{name}' has no members")
+        return [r["email"] for r in rows]
+
+    @audited("group.save")
+    async def save_group(self, actor: Principal, name: str, emails: list[str]) -> dict:
+        """Create the group if needed and add these people (they must be the caller's contacts or seeded users)."""
+        actor.require("appointments:write")
+        name = self._group_name(name)
+        addrs = [e for e in _norm_emails(emails) if e != actor.email.lower()]
+        if len(addrs) > MAX_ATTENDEES:
+            raise ValidationError(f"at most {MAX_ATTENDEES} people per group")
+        async with self.db.rw.acquire() as c, c.transaction():
+            users = await self._resolve_users(c, addrs, actor) if addrs else []
+            gid = await c.fetchval(
+                "INSERT INTO contact_groups(owner_id, name) VALUES($1,$2) ON CONFLICT (owner_id, lower(name)) "
+                "DO UPDATE SET name=EXCLUDED.name RETURNING id", actor.user_id, name)
+            for u in users:
+                await c.execute("INSERT INTO contact_group_members VALUES($1,$2) ON CONFLICT DO NOTHING", gid, u["id"])
+            total = await c.fetchval("SELECT count(*) FROM contact_group_members WHERE group_id=$1", gid)
+        return {"id": gid, "name": name, "members_added": [u["email"] for u in users], "member_count": total}
+
+    @audited("group.remove_members")
+    async def remove_group_members(self, actor: Principal, name: str, emails: list[str]) -> dict:
+        actor.require("appointments:write")
+        addrs = _norm_emails(emails)
+        async with self.db.rw.acquire() as c, c.transaction():
+            gid = await self._group_id(c, actor, name)
+            await c.execute("DELETE FROM contact_group_members WHERE group_id=$1 AND user_id IN "
+                            "(SELECT id FROM users WHERE email = ANY($2::text[]))", gid, addrs)
+            total = await c.fetchval("SELECT count(*) FROM contact_group_members WHERE group_id=$1", gid)
+        return {"group": name, "removed": addrs, "member_count": total}
+
+    @audited("group.delete")
+    async def delete_group(self, actor: Principal, name: str) -> dict:
+        actor.require("appointments:write")
+        async with self.db.rw.acquire() as c, c.transaction():
+            gid = await self._group_id(c, actor, name)
+            await c.execute("DELETE FROM contact_groups WHERE id=$1", gid)
+        return {"deleted": name}
+
+    async def list_groups(self, actor: Principal) -> dict:
+        actor.require("appointments:read")
+        rows = await self.db.rw.fetch(
+            "SELECT g.id, g.name, coalesce(json_agg(json_build_object('name',u.name,'email',u.email) ORDER BY u.name) "
+            "FILTER (WHERE u.id IS NOT NULL AND u.removed_at IS NULL), '[]') AS members "
+            "FROM contact_groups g LEFT JOIN contact_group_members m ON m.group_id=g.id "
+            "LEFT JOIN users u ON u.id=m.user_id WHERE g.owner_id=$1 GROUP BY g.id ORDER BY g.name", actor.user_id)
+        out = []
+        for r in rows:
+            members = json.loads(r["members"]) if isinstance(r["members"], str) else r["members"]
+            out.append({"id": r["id"], "name": r["name"], "members": members, "member_count": len(members)})
+        return {"count": len(out), "groups": out}
+
+    @audited("appointment.book_separately")
+    async def book_separately(self, actor: Principal, title: str, start_at, end_at,
+                              emails: list[str] | None = None, group: str | None = None) -> dict:
+        """One separate meeting (own link, own invite) per person, scheduled BACK-TO-BACK: the first starts at
+        start_at, each lasts end_at-start_at, the next starts when the previous ends (you cannot be in two at once)."""
+        actor.require("appointments:write")
+        addrs = list(_norm_emails(emails))
+        if group:
+            addrs += await self._group_emails(actor, group)
+        addrs = [e for i, e in enumerate(addrs) if e != actor.email.lower() and e not in addrs[:i]]
+        if not addrs or len(addrs) > MAX_BULK:
+            raise ValidationError(f"give between 1 and {MAX_BULK} people (emails or a group)")
+        start, end = to_utc(start_at, actor.timezone), to_utc(end_at, actor.timezone)
+        self._validate_window(start, end)
+        length = end - start
+        booked, failed = [], []
+        for i, addr in enumerate(addrs):
+            s = start + i * length
+            try:
+                m = await self.book(actor, f"{title}", s, s + length, [addr])
+                booked.append({"email": addr, "id": m["id"], "start_at": m["start_at"], "join_url": m["join_url"]})
+            except DomainError as e:
+                failed.append({"email": addr, "reason": e.message})
+        return {"booked": booked, "failed": failed, "summary": f"{len(booked)} booked, {len(failed)} failed"}

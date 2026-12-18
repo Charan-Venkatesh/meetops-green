@@ -25,6 +25,24 @@ class BookIn(BaseModel):
     start_at: dt.datetime
     end_at: dt.datetime
     member_emails: list[str] = []
+    group: str | None = Field(default=None, max_length=80)
+
+
+class SeparateIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    start_at: dt.datetime
+    end_at: dt.datetime
+    emails: list[str] = []
+    group: str | None = Field(default=None, max_length=80)
+
+
+class ImportIn(BaseModel):
+    contacts: list[ContactIn] = Field(min_length=1, max_length=200)
+
+
+class GroupIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    emails: list[str] = Field(default=[], max_length=50)
 
 
 class RescheduleIn(BaseModel):
@@ -62,7 +80,11 @@ def build_router(db: Database):
 
     @r.post("/appointments", status_code=201)
     async def book(body: BookIn, who: P, idempotency_key: Annotated[str | None, Header()] = None):
-        return await appts.book(who, body.title, body.start_at, body.end_at, body.member_emails, idempotency_key)
+        return await appts.book(who, body.title, body.start_at, body.end_at, body.member_emails, idempotency_key, body.group)
+
+    @r.post("/appointments/separate", status_code=201)
+    async def book_separately(body: SeparateIn, who: P):
+        return await appts.book_separately(who, body.title, body.start_at, body.end_at, body.emails, body.group)
 
     @r.get("/appointments")
     async def list_(who: P, start: dt.datetime | None = None, end: dt.datetime | None = None,
@@ -100,6 +122,26 @@ def build_router(db: Database):
     @r.get("/contacts")
     async def list_contacts(who: P):
         return await appts.list_contacts(who)
+
+    @r.post("/contacts/import", status_code=201)
+    async def import_contacts(body: ImportIn, who: P):
+        return await appts.import_contacts(who, [c.model_dump() for c in body.contacts])
+
+    @r.get("/groups")
+    async def list_groups(who: P):
+        return await appts.list_groups(who)
+
+    @r.post("/groups", status_code=201)
+    async def save_group(body: GroupIn, who: P):
+        return await appts.save_group(who, body.name, body.emails)
+
+    @r.delete("/groups/{name}")
+    async def delete_group(name: str, who: P):
+        return await appts.delete_group(who, name)
+
+    @r.delete("/groups/{name}/members")
+    async def remove_group_members(name: str, body: MembersIn, who: P):
+        return await appts.remove_group_members(who, name, body.emails)
 
     @r.delete("/contacts/{email}")
     async def remove_contact(email: str, who: P):

@@ -85,7 +85,8 @@ async def test_mcp_tool_discovery(mcp_server):
         tools = {t.name: t for t in (await s.list_tools()).tools}
     assert set(tools) == {"book_appointment", "cancel_appointment", "reschedule_appointment", "add_member", "remove_member",
                           "find_members", "check_availability", "list_appointments", "get_appointment", "query_database_readonly",
-                          "add_contact", "list_contacts", "remove_contact"}
+                          "add_contact", "list_contacts", "remove_contact", "book_separate_meetings", "import_contacts",
+                          "save_group", "list_groups", "remove_group_members", "delete_group"}
     assert "title" in tools["book_appointment"].inputSchema["properties"]     # schema derived from type hints
     assert all(t.description for t in tools.values())
 
