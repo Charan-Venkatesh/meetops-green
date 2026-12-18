@@ -37,6 +37,12 @@ class CancelIn(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
+class ContactIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    email: str = Field(min_length=3, max_length=254)
+    timezone: str | None = None
+
+
 class MembersIn(BaseModel):
     emails: list[str] = Field(min_length=1, max_length=50)
 
@@ -86,6 +92,18 @@ def build_router(db: Database):
     @r.get("/members")
     async def find_members(q: Annotated[str, Query(min_length=1, max_length=100)], who: P):
         return await appts.find_members(who, q)
+
+    @r.post("/contacts", status_code=201)
+    async def add_contact(body: ContactIn, who: P):
+        return await appts.add_contact(who, body.name, body.email, body.timezone)
+
+    @r.get("/contacts")
+    async def list_contacts(who: P):
+        return await appts.list_contacts(who)
+
+    @r.delete("/contacts/{email}")
+    async def remove_contact(email: str, who: P):
+        return await appts.remove_contact(who, email)
 
     @r.get("/availability")
     async def availability(who: P, start: dt.datetime, end: dt.datetime, emails: Annotated[list[str], Query()] = [],

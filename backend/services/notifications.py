@@ -139,9 +139,18 @@ class OutboxWorker:
         self.google = GoogleConnector(db, self.s)
 
     async def _send(self, msg: EmailMessage) -> None:
+        if self.s.email_backend == "ses":              # Amazon SES (IAM role credentials; no password in config)
+            await asyncio.to_thread(self._send_ses, msg)
+            return
         await aiosmtplib.send(msg, hostname=self.s.smtp_host, port=self.s.smtp_port,
                               username=self.s.smtp_user or None, password=self.s.smtp_pass or None,
                               start_tls=self.s.smtp_starttls, timeout=15)
+
+    def _send_ses(self, msg: EmailMessage) -> None:
+        import boto3
+        boto3.client("sesv2", region_name=self.s.ses_region).send_email(
+            FromEmailAddress=self.s.sender_email, Destination={"ToAddresses": [msg["To"]]},
+            Content={"Raw": {"Data": msg.as_bytes()}})
 
     async def process_once(self, batch: int = 10) -> int:
         n = 0

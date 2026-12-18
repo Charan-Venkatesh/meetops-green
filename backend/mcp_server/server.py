@@ -111,6 +111,23 @@ def build_mcp(db: Database) -> FastMCP:
         return await _run(appts.find_members(_who(), query))
 
     @mcp.tool()
+    async def add_contact(name: str, email: str, timezone: str | None = None) -> dict:
+        """Add a person by name and email so they can be invited (up to 20 per user). Use when the user gives an
+        email address that find_members cannot find. Then book_appointment with that email: the invite and
+        meeting link are emailed to them automatically."""
+        return await _run(appts.add_contact(_who(), name, email, timezone))
+
+    @mcp.tool()
+    async def list_contacts() -> dict:
+        """List the invitees the current user added (and how many of the 20 slots remain)."""
+        return await _run(appts.list_contacts(_who()))
+
+    @mcp.tool()
+    async def remove_contact(email: str) -> dict:
+        """Remove an invitee the current user added. Fails if they still have upcoming meetings."""
+        return await _run(appts.remove_contact(_who(), email))
+
+    @mcp.tool()
     async def check_availability(emails: list[str], window_start: str, window_end: str,
                                  duration_minutes: int = 30, max_results: int = 3) -> dict:
         """Find free time slots when ALL listed people (plus the caller) are free inside the window."""

@@ -41,7 +41,7 @@ async def test_agent_discovers_tools_resolves_person_and_books(db, run, alice):
     assert out["status"] == "completed" and out["tools_called"] == ["find_members", "book_appointment"]
     assert await db.rw.fetchval("SELECT count(*) FROM meetings WHERE title='Call with Rahul'") == 1
     steps = await steps_of(db, out["run_id"])
-    assert steps[0]["kind"] == "decision" and "Discovered 10 MCP tools" in steps[0]["summary"]
+    assert steps[0]["kind"] == "decision" and "Discovered 13 MCP tools" in steps[0]["summary"]
     kinds = [s["kind"] for s in steps]
     assert kinds.count("tool_call") == 2 and kinds.count("tool_result") == 2 and kinds[-1] == "final"
     assert all(s["duration_ms"] is not None for s in steps if s["kind"] == "tool_result")

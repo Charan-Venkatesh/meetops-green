@@ -18,6 +18,7 @@ from .common import audited, jsonable, local_iso, to_utc
 
 MAX_DURATION = dt.timedelta(hours=8)
 MAX_ATTENDEES = 50
+MAX_CONTACTS = 20          # invitees one person may add
 SLOT_LOCK_NS = 727001       # advisory-lock namespace for per-user slot serialization
 WORK_START, WORK_END = 9, 18   # working hours (caller's timezone) for slot suggestions
 
@@ -52,8 +53,10 @@ class AppointmentService:
     def _new_join_url(base: str) -> str:
         return f"{base.rstrip('/')}/meetops-{secrets.token_urlsafe(9)}"
 
-    async def _resolve_users(self, c, emails: list[str]) -> list[asyncpg.Record]:
-        rows = await c.fetch("SELECT id, name, email, timezone FROM users WHERE email = ANY($1::text[])", emails)
+    async def _resolve_users(self, c, emails: list[str], actor: Principal) -> list[asyncpg.Record]:
+        # only seeded users and contacts the caller added are visible (other people's contacts stay private)
+        rows = await c.fetch("SELECT id, name, email, timezone FROM users WHERE email = ANY($1::text[]) "
+                             "AND (created_by IS NULL OR (created_by = $2 AND removed_at IS NULL))", emails, actor.user_id)
         missing = sorted(set(emails) - {r["email"] for r in rows})
         if missing:
             raise NotFoundError(f"no user found for: {', '.join(missing)}. Use find_members to look people up.",
@@ -164,7 +167,7 @@ class AppointmentService:
         if we <= ws or we - ws > dt.timedelta(days=31):
             raise ValidationError("window must be positive and at most 31 days")
         async with self.db.rw.acquire() as c:
-            users = await self._resolve_users(c, _norm_emails(emails) or [actor.email])
+            users = await self._resolve_users(c, _norm_emails(emails) or [actor.email], actor)
             ids = sorted({u["id"] for u in users} | {actor.user_id})
             slots = await self._free_slots(c, ids, ws, we, duration_minutes, actor.timezone, min(max_results, 10))
         return {"participants": [u["email"] for u in users], "duration_minutes": duration_minutes,
@@ -197,7 +200,7 @@ class AppointmentService:
                         if row["request_hash"] != req_hash:
                             raise ConflictError("idempotency key was already used with a different request")
                         return {**row["response"], "idempotent_replay": True}
-                attendees = await self._resolve_users(c, emails) if emails else []
+                attendees = await self._resolve_users(c, emails, actor) if emails else []
                 participant_ids += [a["id"] for a in attendees]
                 m = await c.fetchrow(
                     "INSERT INTO meetings(title, organizer_id, start_at, end_at, join_url) "
@@ -277,7 +280,7 @@ class AppointmentService:
                     raise ConflictError("cannot add members to a cancelled appointment")
                 start, end = m["start_at"], m["end_at"]
                 existing = {x["email"] for x in await self._members(c, meeting_id)}
-                users = [u for u in await self._resolve_users(c, emails) if u["email"] not in existing]
+                users = [u for u in await self._resolve_users(c, emails, actor) if u["email"] not in existing]
                 new_ids = [u["id"] for u in users]
                 for u in users:
                     await c.execute("INSERT INTO meeting_members(meeting_id,user_id,role) VALUES($1,$2,'attendee')",
@@ -350,6 +353,65 @@ class AppointmentService:
         if not 1 <= len(q) <= 100:
             raise ValidationError("query must be 1-100 characters")
         like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        rows = await self.db.rw.fetch(
-            "SELECT id, name, email, timezone FROM users WHERE name ILIKE $1 OR email ILIKE $1 ORDER BY name LIMIT 10", like)
+        rows = await self.db.rw.fetch(      # seeded users + contacts THIS caller added (others' contacts stay private)
+            "SELECT id, name, email, timezone FROM users WHERE (name ILIKE $1 OR email ILIKE $1) "
+            "AND (created_by IS NULL OR (created_by = $2 AND removed_at IS NULL)) ORDER BY name LIMIT 10", like, actor.user_id)
         return {"count": len(rows), "members": [dict(r) for r in rows]}
+
+    # ------------------------------------------------------------------ contacts (invitees a person adds, max 20)
+    @audited("contact.add")
+    async def add_contact(self, actor: Principal, name: str, email: str, timezone: str | None = None) -> dict:
+        """Add (or return) an invitee by email so they can be booked. Max MAX_CONTACTS per person."""
+        actor.require("appointments:write")
+        name = (name or "").strip()
+        if not 1 <= len(name) <= 100:
+            raise ValidationError("name must be 1-100 characters")
+        (addr,) = _norm_emails([email])
+        tz = (timezone or actor.timezone).strip()
+        try:
+            ZoneInfo(tz)
+        except Exception:
+            raise ValidationError(f"unknown timezone '{tz}'")
+        async with self.db.rw.acquire() as c, c.transaction():
+            await c.execute("SELECT pg_advisory_xact_lock($1, $2)", SLOT_LOCK_NS + 1, actor.user_id)
+            row = await c.fetchrow("SELECT id, name, email, timezone, created_by, removed_at FROM users WHERE email=$1", addr)
+            if row and row["created_by"] not in (None, actor.user_id):
+                # someone else's contact: do not reveal it; it is not usable by this caller
+                raise NotFoundError("that email belongs to another account and cannot be added", missing=[addr])
+            if row and row["removed_at"] is None:
+                return {"id": row["id"], "name": row["name"], "email": row["email"], "timezone": row["timezone"],
+                        "created": False}
+            used = await c.fetchval("SELECT count(*) FROM users WHERE created_by=$1 AND removed_at IS NULL", actor.user_id)
+            if used >= MAX_CONTACTS:
+                raise ConflictError(f"contact limit reached ({MAX_CONTACTS}); remove one first", limit=MAX_CONTACTS)
+            if row:        # re-adding a contact this person removed earlier
+                uid = row["id"]
+                await c.execute("UPDATE users SET name=$2, timezone=$3, removed_at=NULL WHERE id=$1", uid, name, tz)
+            else:
+                uid = await c.fetchval(
+                    "INSERT INTO users(name, email, timezone, created_by) VALUES($1,$2,$3,$4) RETURNING id",
+                    name, addr, tz, actor.user_id)
+        return {"id": uid, "name": name, "email": addr, "timezone": tz, "created": True,
+                "remaining": MAX_CONTACTS - used - 1}
+
+    async def list_contacts(self, actor: Principal) -> dict:
+        actor.require("appointments:read")
+        rows = await self.db.rw.fetch(
+            "SELECT id, name, email, timezone FROM users WHERE created_by=$1 AND removed_at IS NULL ORDER BY name", actor.user_id)
+        return {"count": len(rows), "limit": MAX_CONTACTS, "contacts": [dict(r) for r in rows]}
+
+    @audited("contact.remove")
+    async def remove_contact(self, actor: Principal, email: str) -> dict:
+        actor.require("appointments:write")
+        (addr,) = _norm_emails([email])
+        async with self.db.rw.acquire() as c, c.transaction():
+            row = await c.fetchrow("SELECT id FROM users WHERE email=$1 AND created_by=$2 AND removed_at IS NULL", addr, actor.user_id)
+            if not row:
+                raise NotFoundError(f"no contact {addr}", missing=[addr])
+            busy = await c.fetchval(
+                "SELECT count(*) FROM meeting_members mm JOIN meetings m ON m.id=mm.meeting_id "
+                "WHERE mm.user_id=$1 AND m.status='scheduled' AND m.end_at > now()", row["id"])
+            if busy:
+                raise ConflictError("contact has upcoming meetings; cancel or remove them from those first")
+            await c.execute("UPDATE users SET removed_at=now() WHERE id=$1", row["id"])   # hidden, history kept
+        return {"removed": addr}

@@ -79,6 +79,8 @@ class Settings:
     smtp_pass: str = field(default_factory=lambda: os.getenv("SMTP_PASS", ""))
     smtp_starttls: bool = field(default_factory=lambda: os.getenv("SMTP_STARTTLS", "false").lower() == "true")
     sender_email: str = field(default_factory=lambda: os.getenv("SENDER_EMAIL", "noreply@meetops.local"))
+    email_backend: str = field(default_factory=lambda: os.getenv("EMAIL_BACKEND", "smtp").lower())      # smtp | ses
+    ses_region: str = field(default_factory=lambda: os.getenv("SES_REGION", os.getenv("AWS_REGION", "ap-southeast-2")))
     # --- Gmail connector (Google OAuth). Create an OAuth client at console.cloud.google.com ---
     google_client_id: str = field(default_factory=lambda: os.getenv("GOOGLE_CLIENT_ID", ""))
     google_client_secret: str = field(default_factory=lambda: os.getenv("GOOGLE_CLIENT_SECRET", ""))

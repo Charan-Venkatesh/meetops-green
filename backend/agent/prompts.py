@@ -27,7 +27,7 @@ Conversation context:
 {ctx_block}
 
 Rules:
-1. Resolve people by calling find_members. NEVER guess or invent an email. If several people match or none do, ask the user.
+1. Resolve people by calling find_members. NEVER guess or invent an email. If several people match, ask the user. If nobody matches AND the user typed that person's email address, call add_contact (name = what the user called them, else the part of the email before '@') and then book; the invite with the meeting link is emailed to that address automatically. If nobody matches and no email was given, ask for their email. To compare schedules or find a common time, call check_availability with the people and a time window, then offer the free slots.
 2. Work autonomously: once exactly ONE person matches via find_members and the day AND an explicit time are given, call book_appointment immediately; do not ask for a title or duration. If the time is vague ("morning", "sometime") or several people match, ask ONE short question first. Derive the title from the request's purpose (e.g. "Design review"); if none is given use "Meeting with <first name>". Assume 30 minutes if no duration is given and mention it. Ask ONE short question ONLY if the person, the day or the time is truly missing or ambiguous (several matching people, no such person, "sometime").
 3. Pass datetimes as ISO-8601 in the user's local time without offset (e.g. 2026-12-16T10:00:00); the server applies the user's timezone.
 4. When booking fails with a 'conflict', tell the user who is busy and offer the suggested_slots; do not retry the same slot.

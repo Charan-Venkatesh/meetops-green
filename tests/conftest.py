@@ -50,6 +50,7 @@ async def db(_database):
 async def _clean(db):
     conn = await asyncpg.connect(os.environ["DATABASE_URL_ADMIN"])
     await conn.execute("TRUNCATE meetings, conversations, audit_log, idempotency_keys, notification_outbox RESTART IDENTITY CASCADE")
+    await conn.execute("DELETE FROM users WHERE created_by IS NOT NULL")      # contacts added by tests
     await conn.close()
     yield
 
