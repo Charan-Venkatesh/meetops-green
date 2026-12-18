@@ -466,13 +466,14 @@ const MIC={ctx:null,stream:null,node:null,src:null,running:false,onseg:null,gate
  proc(x){if(!MIC.running)return;if(MIC.gate&&MIC.gate()){MIC.buf=[];MIC.pre=[];MIC.speaking=false;MIC.quiet=0;MIC.len=0;MIC.voice=0;return}
   let sum=0;for(let i=0;i<x.length;i++)sum+=x[i]*x[i];const rms=Math.sqrt(sum/x.length),dur=x.length/MIC.ctx.sampleRate;
   if(MIC.cal.length<6){MIC.cal.push(rms);MIC.noise=Math.max(.002,MIC.cal.reduce((a,b)=>a+b,0)/MIC.cal.length);if(MIC.cal.length===6){VL.log('mic calibrated noise='+MIC.noise.toFixed(4)+' rate='+MIC.ctx.sampleRate);MIC.onready&&MIC.onready()}return}
-  const thr=Math.max(.006,MIC.noise*3);MIC.meter(rms,thr);
-  if(rms>thr){if(!MIC.speaking){MIC.speaking=true;MIC.buf=[...MIC.pre];MIC.len=0;MIC.voice=0;VL.log('speech start');MIC.onhear&&MIC.onhear()}MIC.buf.push(x);MIC.quiet=0;MIC.len+=dur;MIC.voice+=dur}
+  const thr=Math.max(.0022,MIC.noise*2.5);MIC.meter(rms,thr);
+  if(rms>(MIC.speaking?thr*.55:thr)){if(!MIC.speaking){MIC.speaking=true;MIC.buf=[...MIC.pre];MIC.len=0;MIC.voice=0;VL.log('speech start');MIC.onhear&&MIC.onhear()}MIC.buf.push(x);MIC.quiet=0;MIC.len+=dur;MIC.voice+=dur}
   else if(MIC.speaking){MIC.buf.push(x);MIC.quiet+=dur;MIC.len+=dur}
   else{MIC.pre.push(x);if(MIC.pre.length>3)MIC.pre.shift();MIC.noise=MIC.noise*.95+rms*.05}
-  if(MIC.speaking&&(MIC.quiet>1.0||MIC.len>14)){const buf=MIC.buf,v=MIC.voice;MIC.buf=[];MIC.speaking=false;MIC.quiet=0;MIC.len=0;MIC.voice=0;
-   VL.log('speech end voice='+v.toFixed(2)+'s');if(v>=.45)MIC.onseg(MIC.wav(buf));else{VL.log('too short, ignored');MIC.onshort&&MIC.onshort()}}},
+  if(MIC.speaking&&(MIC.quiet>1.5||MIC.len>14)){const buf=MIC.buf,v=MIC.voice;MIC.buf=[];MIC.speaking=false;MIC.quiet=0;MIC.len=0;MIC.voice=0;
+   VL.log('speech end voice='+v.toFixed(2)+'s');if(v>=.3)MIC.onseg(MIC.wav(buf));else{VL.log('too short, ignored');MIC.onshort&&MIC.onshort()}}},
  wav(chunks){const n=chunks.reduce((a,c)=>a+c.length,0),all=new Float32Array(n);let o=0;chunks.forEach(c=>{all.set(c,o);o+=c.length});
+  let pk=0;for(let i=0;i<n;i++){const a=Math.abs(all[i]);if(a>pk)pk=a}const gain=pk>.002?Math.min(40,.9/pk):1;for(let i=0;i<n;i++)all[i]*=gain;
   const ratio=MIC.ctx.sampleRate/16000,m=Math.floor(n/ratio),pcm=new Int16Array(m);
   for(let i=0;i<m;i++){let a=Math.floor(i*ratio),b=Math.min(n,Math.floor((i+1)*ratio)),t=0;for(let j=a;j<b;j++)t+=all[j];const v=Math.max(-1,Math.min(1,t/Math.max(1,b-a)));pcm[i]=v<0?v*32768:v*32767}
   const buf=new ArrayBuffer(44+m*2),dv=new DataView(buf),w=(p,s)=>[...s].forEach((c,i)=>dv.setUint8(p+i,c.charCodeAt(0)));
