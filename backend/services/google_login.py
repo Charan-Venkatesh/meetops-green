@@ -25,7 +25,8 @@ from .gmail import AUTH_URL, TOKEN_URL, ConnectorError, GoogleConnector
 
 log = logging.getLogger("meetops.login")
 
-LOGIN_SCOPES = "openid email profile https://www.googleapis.com/auth/calendar.freebusy"
+GMAIL_SEND = "https://www.googleapis.com/auth/gmail.send"
+LOGIN_SCOPES = f"openid email profile https://www.googleapis.com/auth/calendar.freebusy {GMAIL_SEND}"
 FREEBUSY_URL = "https://www.googleapis.com/calendar/v3/freeBusy"
 SESSION_SCOPES = ["appointments:read", "appointments:write", "agent:use", "reports:read"]
 MAX_SESSIONS = 5
@@ -85,16 +86,20 @@ class GoogleLogin(GoogleConnector):
                             hash_token(session), uid, SESSION_SCOPES)
             await c.execute("DELETE FROM api_tokens WHERE token_hash IN (SELECT token_hash FROM api_tokens WHERE user_id=$1 "
                             "AND label='google-login' ORDER BY created_at DESC OFFSET $2)", uid, MAX_SESSIONS)
-            if tok.get("refresh_token") and calendar:
+            gmail = GMAIL_SEND in tok.get("scope", "")
+            if tok.get("refresh_token") and (calendar or gmail):
                 enc = self._fernet().encrypt(tok["refresh_token"].encode()).decode()
-                await c.execute(
-                    "INSERT INTO user_connectors(user_id, provider, account_email, refresh_token_enc, scopes) "
-                    "VALUES($1,'google_login',$2,$3,$4) ON CONFLICT (user_id, provider) DO UPDATE SET "
-                    "account_email=$2, refresh_token_enc=$3, scopes=$4, created_at=now()", uid, email, enc, tok["scope"])
+                for provider, allowed in (("google_login", calendar), ("google", gmail)):     # calendar sync / send invites as the user
+                    if allowed:
+                        await c.execute(
+                            "INSERT INTO user_connectors(user_id, provider, account_email, refresh_token_enc, scopes) "
+                            "VALUES($1,$5,$2,$3,$4) ON CONFLICT (user_id, provider) DO UPDATE SET "
+                            "account_email=$2, refresh_token_enc=$3, scopes=$4, created_at=now()",
+                            uid, email, enc, tok["scope"], provider)
             await c.execute("INSERT INTO audit_log(actor_user_id, action, decision, detail) VALUES($1,'auth.google.login','allowed',$2::jsonb)",
-                            uid, json.dumps({"calendar": calendar}))
+                            uid, json.dumps({"calendar": calendar, "gmail_send": gmail}))
         _busy_token.pop(uid, None)
-        return {"user_id": uid, "email": email, "name": name, "token": session, "calendar": calendar,
+        return {"user_id": uid, "email": email, "name": name, "token": session, "calendar": calendar, "gmail": gmail,
                 "new": row is None}
 
     async def welcome_mail(self, email: str, name: str, calendar: bool) -> None:

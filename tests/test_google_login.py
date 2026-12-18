@@ -39,7 +39,7 @@ class FakeGoogle:
                 claims = {"email": self.email, "email_verified": self.verified, "name": "Real Person"}
                 idt = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
                 return httpx.Response(200, json={"access_token": "a", "refresh_token": "RT", "expires_in": 3600,
-                                                 "scope": f"openid email {CAL}", "id_token": f"x.{idt}.y"})
+                                                 "scope": f"openid email {CAL} {gl.GMAIL_SEND}", "id_token": f"x.{idt}.y"})
             return httpx.Response(200, json={"access_token": "a2", "expires_in": 3600})
         if url == gl.FREEBUSY_URL:
             return httpx.Response(200, json={"calendars": {"primary": {"busy": self.busy}}})
@@ -57,6 +57,10 @@ async def _clean(db):
     yield
 
 
+async def login_has_gmail(db, uid):
+    return bool(await db.rw.fetchval("SELECT 1 FROM user_connectors WHERE user_id=$1 AND provider='google'", uid))
+
+
 async def sign_in(db, fake, s=None):
     login = gl.GoogleLogin(db, s or settings(), fake.client())
     return login, await login.complete("code", login.sign_state(0))
@@ -70,6 +74,7 @@ async def test_google_login_creates_verified_user_with_working_session(db, alice
     assert who.email == "real.person@gmail.com" and "appointments:write" in who.scopes
     stored = await db.rw.fetchval("SELECT refresh_token_enc FROM user_connectors WHERE user_id=$1", res["user_id"])
     assert "RT" != stored and "RT" not in stored            # encrypted at rest
+    assert res["gmail"] and await login_has_gmail(db, res["user_id"])        # invites will be sent AS this user
 
 
 async def test_unverified_google_email_is_refused(db):
