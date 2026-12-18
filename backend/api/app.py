@@ -36,10 +36,6 @@ class SeparateIn(BaseModel):
     group: str | None = Field(default=None, max_length=80)
 
 
-class ImportIn(BaseModel):
-    contacts: list[ContactIn] = Field(min_length=1, max_length=200)
-
-
 class GroupIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     emails: list[str] = Field(default=[], max_length=50)
@@ -59,6 +55,10 @@ class ContactIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     email: str = Field(min_length=3, max_length=254)
     timezone: str | None = None
+
+
+class ImportIn(BaseModel):
+    contacts: list[ContactIn] = Field(min_length=1, max_length=200)
 
 
 class MembersIn(BaseModel):
