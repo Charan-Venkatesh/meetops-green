@@ -1,0 +1,7 @@
+{
+  "name": "meetops-console",
+  "env": {
+    "production": {},
+    "preview": {}
+  }
+}
