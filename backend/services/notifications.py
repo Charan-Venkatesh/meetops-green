@@ -139,12 +139,34 @@ class OutboxWorker:
         self.google = GoogleConnector(db, self.s)
 
     async def _send(self, msg: EmailMessage) -> None:
+        if self.s.email_backend == "resend":           # Resend HTTPS API: any recipient once the sending domain is verified
+            await self._send_resend(msg)
+            return
         if self.s.email_backend == "ses":              # Amazon SES (IAM role credentials; no password in config)
             await asyncio.to_thread(self._send_ses, msg)
             return
         await aiosmtplib.send(msg, hostname=self.s.smtp_host, port=self.s.smtp_port,
                               username=self.s.smtp_user or None, password=self.s.smtp_pass or None,
                               start_tls=self.s.smtp_starttls, timeout=15)
+
+    async def _send_resend(self, msg: EmailMessage) -> None:
+        import base64
+        import httpx
+        if not self.s.resend_api_key or not self.s.resend_from:
+            raise RuntimeError("RESEND_API_KEY and RESEND_FROM must be set for EMAIL_BACKEND=resend")
+        body = msg.get_body(preferencelist=("html", "plain"))
+        atts = [{"filename": p.get_filename() or "invite.ics", "content": base64.b64encode(p.get_payload(decode=True)).decode()}
+                for p in msg.iter_attachments()]
+        payload = {"from": self.s.resend_from, "to": [msg["To"]], "subject": msg["Subject"]}
+        payload["html" if body is not None and body.get_content_type() == "text/html" else "text"] = \
+            body.get_content() if body is not None else ""
+        if atts:
+            payload["attachments"] = atts
+        async with httpx.AsyncClient(timeout=20) as h:
+            r = await h.post("https://api.resend.com/emails", json=payload,
+                             headers={"Authorization": f"Bearer {self.s.resend_api_key}"})
+        if r.status_code >= 300:
+            raise RuntimeError(f"Resend rejected the email ({r.status_code}): {r.text[:200]}")
 
     def _send_ses(self, msg: EmailMessage) -> None:
         import boto3

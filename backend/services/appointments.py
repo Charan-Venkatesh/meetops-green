@@ -15,11 +15,14 @@ from ..core.config import Settings, get_settings
 from ..core.db import Database
 from ..core.errors import ConflictError, DomainError, NotFoundError, PermissionDeniedError, ValidationError
 from ..security.auth import Principal
+from .google_login import GoogleLogin
 from .common import audited, jsonable, local_iso, to_utc
 
 MAX_DURATION = dt.timedelta(hours=8)
 MAX_ATTENDEES = 50
 MAX_CONTACTS = int(os.getenv("MAX_CONTACTS", "20"))          # invitees one person may add
+VISIBLE = ("""(CASE WHEN self_registered THEN (id = $2 OR id IN (SELECT user_id FROM user_links WHERE owner_id = $2))
+                       ELSE (created_by IS NULL OR (created_by = $2 AND removed_at IS NULL)) END)""")   # who a caller may see
 MAX_BULK = 200             # rows per bulk import / people per separate-meetings call
 SLOT_LOCK_NS = 727001       # advisory-lock namespace for per-user slot serialization
 WORK_START, WORK_END = 9, 18   # working hours (caller's timezone) for slot suggestions
@@ -41,6 +44,7 @@ class AppointmentService:
     def __init__(self, db: Database, settings: Settings | None = None):
         self.db = db
         self.s = settings or get_settings()
+        self.cal = GoogleLogin(db, self.s)       # Google Calendar free/busy for people who signed in with Google
 
     # ------------------------------------------------------------------ helpers
     async def audit(self, user_id, action, decision, detail) -> None:
@@ -58,7 +62,8 @@ class AppointmentService:
     async def _resolve_users(self, c, emails: list[str], actor: Principal) -> list[asyncpg.Record]:
         # only seeded users and contacts the caller added are visible (other people's contacts stay private)
         rows = await c.fetch("SELECT id, name, email, timezone FROM users WHERE email = ANY($1::text[]) "
-                             "AND (created_by IS NULL OR (created_by = $2 AND removed_at IS NULL))", emails, actor.user_id)
+                             "AND "
+                             + VISIBLE, emails, actor.user_id)
         missing = sorted(set(emails) - {r["email"] for r in rows})
         if missing:
             raise NotFoundError(f"no user found for: {', '.join(missing)}. Use find_members to look people up.",
@@ -137,11 +142,11 @@ class AppointmentService:
 
     # ------------------------------------------------------------------ availability
     async def _free_slots(self, c, user_ids: list[int], win_start, win_end, minutes: int,
-                          tz_name: str, limit: int) -> list[dict]:
+                          tz_name: str, limit: int, extra_busy=()) -> list[dict]:
         rows = await c.fetch(
             "SELECT lower(slot) AS s, upper(slot) AS e FROM member_slots "
             "WHERE user_id = ANY($1::int[]) AND slot && tstzrange($2,$3,'[)') ORDER BY 1", user_ids, win_start, win_end)
-        busy = [(r["s"], r["e"]) for r in rows]
+        busy = [(r["s"], r["e"]) for r in rows] + list(extra_busy)
         tz, step, dur = ZoneInfo(tz_name), dt.timedelta(minutes=15), dt.timedelta(minutes=minutes)
         now = dt.datetime.now(dt.timezone.utc)
         out: list[dict] = []
@@ -171,9 +176,13 @@ class AppointmentService:
         async with self.db.rw.acquire() as c:
             users = await self._resolve_users(c, _norm_emails(emails) or [actor.email], actor)
             ids = sorted({u["id"] for u in users} | {actor.user_id})
-            slots = await self._free_slots(c, ids, ws, we, duration_minutes, actor.timezone, min(max_results, 10))
+        google = await self.cal.busy(ids, ws, we)           # Google Calendar busy times (outside the DB connection)
+        async with self.db.rw.acquire() as c:
+            slots = await self._free_slots(c, ids, ws, we, duration_minutes, actor.timezone, min(max_results, 10),
+                                           [iv for ivs in google.values() for iv in ivs])
         return {"participants": [u["email"] for u in users], "duration_minutes": duration_minutes,
-                "free_slots": slots, "note": "working hours 09:00-18:00 Mon-Fri in the caller's timezone"}
+                "free_slots": slots, "google_calendars_checked": len(google),
+                "note": "working hours 09:00-18:00 Mon-Fri in the caller's timezone"}
 
     # ------------------------------------------------------------------ commands
     @audited("appointment.book")
@@ -193,6 +202,7 @@ class AppointmentService:
             raise ValidationError(f"at most {MAX_ATTENDEES} attendees")
         req_hash = hashlib.sha256(json.dumps([title, start.isoformat(), end.isoformat(), sorted(emails)]).encode()).hexdigest()
         participant_ids: list[int] = [actor.user_id]
+        await self._check_google_busy(actor, emails, start, end)
         try:
             async with self.db.rw.acquire() as c, c.transaction():
                 if idempotency_key:
@@ -225,6 +235,17 @@ class AppointmentService:
                 return result
         except asyncpg.exceptions.ExclusionViolationError:
             raise await self._conflict(participant_ids, start, end, actor.timezone)
+
+    async def _check_google_busy(self, actor: Principal, emails: list[str], start, end) -> None:
+        """Refuse a time when a participant's connected Google Calendar already shows them busy (fails open)."""
+        rows = await self.db.rw.fetch(
+            "SELECT id, name FROM users WHERE (id = $2 OR email = ANY($1::text[])) AND (id = $2 OR \n" + VISIBLE + ")",
+            emails, actor.user_id)
+        busy = await self.cal.busy([r["id"] for r in rows], start, end)
+        names = [r["name"] for r in rows if any(s < end and start < e for s, e in busy.get(r["id"], []))]
+        if names:
+            raise ConflictError(f"{', '.join(names)} already busy in their Google Calendar at that time; "
+                                "call check_availability for free slots", busy=names)
 
     @audited("appointment.reschedule")
     async def reschedule(self, actor: Principal, meeting_id: int, new_start, new_end,
@@ -360,7 +381,7 @@ class AppointmentService:
         like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         rows = await self.db.rw.fetch(      # seeded users + contacts THIS caller added (others' contacts stay private)
             "SELECT id, name, email, timezone FROM users WHERE (name ILIKE $1 OR email ILIKE $1) "
-            "AND (created_by IS NULL OR (created_by = $2 AND removed_at IS NULL)) ORDER BY name LIMIT 10", like, actor.user_id)
+            "AND " + VISIBLE + " ORDER BY name LIMIT 10", like, actor.user_id)
         return {"count": len(rows), "members": [dict(r) for r in rows]}
 
     # ------------------------------------------------------------------ contacts (invitees a person adds, max 20)
@@ -379,14 +400,26 @@ class AppointmentService:
             raise ValidationError(f"unknown timezone '{tz}'")
         async with self.db.rw.acquire() as c, c.transaction():
             await c.execute("SELECT pg_advisory_xact_lock($1, $2)", SLOT_LOCK_NS + 1, actor.user_id)
-            row = await c.fetchrow("SELECT id, name, email, timezone, created_by, removed_at FROM users WHERE email=$1", addr)
+            row = await c.fetchrow("SELECT id, name, email, timezone, created_by, removed_at, self_registered FROM users WHERE email=$1", addr)
+            if row and row["self_registered"]:        # a person who signed in themselves: link them, never edit them
+                if row["id"] == actor.user_id:
+                    raise ValidationError("that is your own account")
+                if await c.fetchval("SELECT 1 FROM user_links WHERE owner_id=$1 AND user_id=$2", actor.user_id, row["id"]):
+                    return {"id": row["id"], "name": row["name"], "email": row["email"], "timezone": row["timezone"],
+                            "created": False}
+                used = await self._contact_count(c, actor.user_id)
+                if used >= MAX_CONTACTS:
+                    raise ConflictError(f"contact limit reached ({MAX_CONTACTS}); remove one first", limit=MAX_CONTACTS)
+                await c.execute("INSERT INTO user_links(owner_id, user_id) VALUES($1,$2)", actor.user_id, row["id"])
+                return {"id": row["id"], "name": row["name"], "email": row["email"], "timezone": row["timezone"],
+                        "created": True, "remaining": MAX_CONTACTS - used - 1}
             if row and row["created_by"] not in (None, actor.user_id):
                 # someone else's contact: do not reveal it; it is not usable by this caller
                 raise NotFoundError("that email belongs to another account and cannot be added", missing=[addr])
             if row and row["removed_at"] is None:
                 return {"id": row["id"], "name": row["name"], "email": row["email"], "timezone": row["timezone"],
                         "created": False}
-            used = await c.fetchval("SELECT count(*) FROM users WHERE created_by=$1 AND removed_at IS NULL", actor.user_id)
+            used = await self._contact_count(c, actor.user_id)
             if used >= MAX_CONTACTS:
                 raise ConflictError(f"contact limit reached ({MAX_CONTACTS}); remove one first", limit=MAX_CONTACTS)
             if row:        # re-adding a contact this person removed earlier
@@ -399,10 +432,16 @@ class AppointmentService:
         return {"id": uid, "name": name, "email": addr, "timezone": tz, "created": True,
                 "remaining": MAX_CONTACTS - used - 1}
 
+    @staticmethod
+    async def _contact_count(c, user_id: int) -> int:
+        return await c.fetchval("SELECT (SELECT count(*) FROM users WHERE created_by=$1 AND removed_at IS NULL AND NOT self_registered)"
+                                " + (SELECT count(*) FROM user_links WHERE owner_id=$1)", user_id)
+
     async def list_contacts(self, actor: Principal) -> dict:
         actor.require("appointments:read")
         rows = await self.db.rw.fetch(
-            "SELECT id, name, email, timezone FROM users WHERE created_by=$1 AND removed_at IS NULL ORDER BY name", actor.user_id)
+            "SELECT id, name, email, timezone FROM users WHERE (created_by=$1 AND removed_at IS NULL AND NOT self_registered) "
+            "OR id IN (SELECT user_id FROM user_links WHERE owner_id=$1) ORDER BY name", actor.user_id)
         return {"count": len(rows), "limit": MAX_CONTACTS, "contacts": [dict(r) for r in rows]}
 
     @audited("contact.remove")
@@ -410,6 +449,11 @@ class AppointmentService:
         actor.require("appointments:write")
         (addr,) = _norm_emails([email])
         async with self.db.rw.acquire() as c, c.transaction():
+            linked = await c.fetchval("SELECT u.id FROM users u JOIN user_links l ON l.user_id=u.id "
+                                      "WHERE u.email=$1 AND l.owner_id=$2", addr, actor.user_id)
+            if linked:
+                await c.execute("DELETE FROM user_links WHERE owner_id=$1 AND user_id=$2", actor.user_id, linked)
+                return {"removed": addr}
             row = await c.fetchrow("SELECT id FROM users WHERE email=$1 AND created_by=$2 AND removed_at IS NULL", addr, actor.user_id)
             if not row:
                 raise NotFoundError(f"no contact {addr}", missing=[addr])

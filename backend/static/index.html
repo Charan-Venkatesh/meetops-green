@@ -601,4 +601,40 @@ $('user').onchange=()=>{const u=USERS[$('user').value];$('me-name').textContent=
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openPalette()}else if(e.key==='Escape')close()});
 setInterval(tick,1000);emptyState();load();loadRunsQuiet();loadConnections();
 const V=['home','assistant','calendar','meetings','traces','connections'],hv=location.hash.replace('#/','').split('?')[0];show(V.includes(hv)?hv:'home',false);
-</script></body></html>
+</script>
+<style>
+#login{position:fixed;inset:0;z-index:300;display:flex;align-items:center;justify-content:center;background:radial-gradient(1200px 600px at 20% 10%,#4f46e555,transparent),radial-gradient(900px 500px at 90% 90%,#06b6d444,transparent),#0b1020;color:#fff;padding:20px}
+#login[hidden]{display:none}
+#login .box{width:min(440px,100%);padding:34px 30px;border-radius:22px;background:#ffffff12;backdrop-filter:blur(18px);border:1px solid #ffffff26;box-shadow:0 20px 70px #0008;text-align:center}
+#login h1{margin:8px 0 6px;font-size:28px}#login p{margin:0 0 18px;color:#cbd5e1;font-size:14px;line-height:1.5}
+#login button{width:100%;padding:13px 16px;border-radius:12px;border:0;font-size:15px;font-weight:600;cursor:pointer;margin-top:10px}
+#login .g{background:#fff;color:#1f2937;display:flex;align-items:center;justify-content:center;gap:10px}
+#login .d{background:transparent;color:#cbd5e1;border:1px solid #ffffff33}
+#login .err{background:#b4231855;border:1px solid #f8717166;padding:9px 12px;border-radius:10px;margin-bottom:12px;font-size:13px}
+#login small{display:block;margin-top:14px;color:#94a3b8;font-size:12px;line-height:1.4}
+#signout{margin-left:8px;font-size:12px;background:none;border:0;color:inherit;opacity:.7;cursor:pointer;text-decoration:underline}
+</style>
+<div id="login" hidden><div class="box"><div style="font-size:34px">✦</div><h1>MeetOps</h1>
+<p>Your autonomous scheduling copilot. Sign in with Google to book, reschedule and cancel meetings, compare free time and email the invites.</p>
+<div class="err" id="login-err" hidden></div>
+<button class="g" id="login-google"><svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.9 2.4 30.4 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.4-4.7 7l7.3 5.7c4.3-4 6.8-9.9 6.8-17.2z"/><path fill="#FBBC05" d="M10.5 28.7c-.5-1.4-.8-2.9-.8-4.7s.3-3.3.8-4.7l-7.9-6.1C.9 16.4 0 20.1 0 24s.9 7.6 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 12-2.1 16-5.8l-7.3-5.7c-2 1.4-4.9 2.3-8.7 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>Continue with Google</button>
+<button class="d" id="login-demo">Try a demo user instead</button>
+<small>Signing in proves your Google email address (no extra verification email needed) and lets MeetOps read only your Calendar's busy/free times - never event details - to find common free slots. A welcome email is sent to your address.</small></div></div>
+<script>
+(function(){const API=window.MEETOPS_API||'',LS=localStorage,$$=id=>document.getElementById(id),L=$$('login');
+ let hash=location.hash||'',q=hash.startsWith('#/login?')?new URLSearchParams(hash.slice(8)):null,err=null;
+ if(q){history.replaceState(null,'','#/home');err=q.get('error');const t=q.get('token');if(t){LS.setItem('mo_token',t);LS.setItem('mo_mode','google');
+  if(q.get('new'))fetch(API+'/me/timezone',{method:'POST',headers:{'Authorization':'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify({timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'})}).catch(()=>{})}}
+ const showLogin=m=>{if(m){$$('login-err').textContent=m;$$('login-err').hidden=false}L.hidden=false};
+ const forget=()=>{LS.setItem('mo_token','');LS.setItem('mo_mode','')};
+ $$('login-google').onclick=()=>{location.href=API+'/auth/google/login'};
+ $$('login-demo').onclick=()=>{LS.setItem('mo_mode','demo');L.hidden=true};
+ fetch(API+'/auth/config').then(r=>r.json()).then(c=>{if(!c.google){$$('login-google').textContent='Google sign-in is not configured yet';$$('login-google').disabled=true;$$('login-google').style.opacity='.6'}}).catch(()=>{});
+ async function enter(){const t=LS.getItem('mo_token'),mode=LS.getItem('mo_mode');if(mode!=='google'||!t){mode==='demo'?(L.hidden=true):showLogin(err);return}
+  try{const r=await fetch(API+'/me',{headers:{Authorization:'Bearer '+t}});if(!r.ok)throw 0;const me=await r.json();
+   USERS[t]=[me.name,(me.name||'?')[0].toUpperCase()];const sel=$$('user');sel.innerHTML='<option value="'+t+'">'+me.name.replace(/[<>&"]/g,'')+'</option>';sel.dispatchEvent(new Event('change'));
+   sel.style.display='none';const sm=document.querySelector('.me small');if(sm){sm.textContent=me.email+(me.calendar_connected?' · calendar synced':'');const b=document.createElement('button');b.id='signout';b.textContent='Sign out';b.onclick=async()=>{try{await fetch(API+'/auth/logout',{method:'POST',headers:{Authorization:'Bearer '+t}})}catch{}forget();location.hash='';location.reload()};sm.after(b)}
+   L.hidden=true}catch{forget();showLogin(err||'Your session expired. Please sign in again.')}}
+ enter()})();
+</script>
+</body></html>
