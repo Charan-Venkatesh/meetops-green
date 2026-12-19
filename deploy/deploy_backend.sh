@@ -17,4 +17,8 @@ DNS=$(aws ec2 describe-network-interfaces --network-interface-ids "$ENI" --regio
 for _ in $(seq 1 30); do curl -s -m 5 "http://$DNS:8080/ready" | grep -q ready && break; sleep 10; done
 aws apigatewayv2 update-integration --api-id "$API_ID" --integration-id "$INTEGRATION_ID" \
   --integration-uri "http://$DNS:8080/{proxy}" --region "$R" >/dev/null
-sleep 5; curl -sf -m 20 "https://$API_ID.execute-api.$R.amazonaws.com/ready" && echo " backend live"
+for _ in $(seq 1 24); do     # the gateway takes a little while to pick up the new target
+  if curl -sf -m 15 "https://$API_ID.execute-api.$R.amazonaws.com/ready" >/dev/null; then echo "backend live"; exit 0; fi
+  sleep 10
+done
+echo "gateway did not become healthy"; exit 1
