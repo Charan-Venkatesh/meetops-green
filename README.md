@@ -92,6 +92,18 @@ Tests need a local PostgreSQL (superuser `postgres`/`postgres`, override with `T
 per-user data isolation, REST/MCP parity, outbox retry/dead-letter with a real SMTP server, NVIDIA client retries,
 agent memory across a runtime restart, step caps/deadlines, prompt-injection and confused-deputy cases.
 
+## Live deployment
+
+| What | URL |
+|---|---|
+| Console | https://meetops-console.amplify.app |
+| REST docs | https://j1dois3q5m.execute-api.ap-southeast-2.amazonaws.com/docs |
+| MCP endpoint (streamable HTTP, `Authorization: Bearer <token>`) | https://j1dois3q5m.execute-api.ap-southeast-2.amazonaws.com/mcp |
+
+Demo tokens: `demo-alice-token`, `demo-rahul-token`, `demo-priya-token`, `demo-sam-token`. It runs on AWS (ECS Fargate, RDS,
+API Gateway, Amplify) and redeploys on every push to `main` once CI passes. See `docs/DEPLOYMENT_AND_STATUS.md` and
+`REQUIREMENTS.md` (requirement-by-requirement status).
+
 ## Deploying publicly (single URL)
 
 `python -m backend.main` serves REST, `/mcp`, `/agent/*` and the console from one process (the default `CMD`).
@@ -105,13 +117,15 @@ Verify MCP with Inspector against the public URL before submitting.
 The slot is blocked **inside PostgreSQL** (source of truth) in the booking transaction. Invitations are queued in a
 transactional outbox and sent by a worker as an email with an `.ics` attachment (stable `UID`, increasing `SEQUENCE`,
 `METHOD:CANCEL` on cancel), so Gmail/Outlook/Apple Calendar update the same event. Meeting links are unguessable Jitsi rooms.
-An attendee's *personal* calendar is only blocked after they accept/add the invite. Google Calendar/Meet can be added
-behind the same service seam (see `docs/design-decisions.md`); it is **not** implemented here.
+An attendee's *personal* calendar is only blocked after they accept/add the invite. Signed-in users (Google sign-in) also
+have their Google Calendar **free/busy** checked when booking. Invites go out from the organizer's own Gmail when they
+granted that permission, otherwise through the configured backend (SMTP, Amazon SES or Resend).
 
 ## Known limitations (honest list)
 
-* The NVIDIA model path is covered by mocked-transport tests; it has **not** been run against the live API in this repo's CI. Run `evaluations.run --live` with your key and pick a model with solid tool calling.
-* Docker Compose files were written to match entrypoints verified with uvicorn, but were not executed in the authoring sandbox.
+* The live model passes 13/13 end-to-end scenarios (`evaluations/report-live.md`; run it from Actions -> live-evals, needs the `NVIDIA_API_KEY` secret). A live model sometimes answers in prose instead of calling a tool, so behaviour scenarios are retried up to 3 times and the attempt count is reported; security scenarios are never retried.
+* Docker Compose is exercised in CI on every push (stack up, booking over REST, mail received, evals inside the network).
+* Amazon SES is in sandbox mode (verified recipients only); use the organizer's Gmail or verify a domain to reach anyone.
 * `meet.jit.si` may require a moderator login; swap `JITSI_BASE_URL` or the link generator if so.
 * Directory search (`find_members`) is visible to every authenticated user, which is fine for one organization, not for multi-tenant SaaS.
 * Free/busy only reflects meetings made in this system.
