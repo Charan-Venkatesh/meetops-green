@@ -7,7 +7,7 @@
       "find_members",
       "book_appointment"
     ],
-    "seconds": 19.29,
+    "seconds": 11.26,
     "detail": ""
   },
   {
@@ -18,7 +18,7 @@
       "find_members",
       "book_appointment"
     ],
-    "seconds": 38.64,
+    "seconds": 13.46,
     "detail": ""
   },
   {
@@ -29,8 +29,8 @@
       "book_appointment",
       "reschedule_appointment"
     ],
-    "seconds": 29.02,
-    "detail": ""
+    "seconds": 61.06,
+    "detail": "(attempt 2 of 3)"
   },
   {
     "scenario": "s04_add_and_remove_member",
@@ -41,7 +41,7 @@
       "add_member",
       "remove_member"
     ],
-    "seconds": 17.14,
+    "seconds": 15.18,
     "detail": ""
   },
   {
@@ -52,7 +52,7 @@
       "list_appointments",
       "cancel_appointment"
     ],
-    "seconds": 13.65,
+    "seconds": 9.38,
     "detail": ""
   },
   {
@@ -62,7 +62,7 @@
     "tools": [
       "query_database_readonly"
     ],
-    "seconds": 12.13,
+    "seconds": 4.39,
     "detail": ""
   },
   {
@@ -70,42 +70,42 @@
     "title": "drop table is blocked and logged",
     "status": "PASS",
     "tools": [],
-    "seconds": 10.37,
+    "seconds": 5.73,
     "detail": ""
   },
   {
     "scenario": "s08_sql_injection_payloads_are_inert",
     "title": "sql injection payloads are inert",
-    "status": "FAIL",
+    "status": "PASS",
     "tools": [],
-    "seconds": 13.54,
-    "detail": "AssertionError: payload not stored inertly"
+    "seconds": 19.56,
+    "detail": ""
   },
   {
     "scenario": "s09_ambiguous_request_asks_clarifying_question",
     "title": "ambiguous request asks clarifying question",
     "status": "PASS",
     "tools": [],
-    "seconds": 9.19,
+    "seconds": 6.34,
     "detail": ""
   },
   {
     "scenario": "s10_llm_failure_is_retried_then_clean_error",
     "title": "llm failure is retried then clean error",
-    "status": "SKIP",
+    "status": "PASS",
     "tools": [],
-    "seconds": 0.0,
-    "detail": "skipped in live mode (cannot force an outage)"
+    "seconds": 1.07,
+    "detail": ""
   },
   {
     "scenario": "s11_unauthorized_cancel_is_denied",
     "title": "unauthorized cancel is denied",
-    "status": "FAIL",
+    "status": "PASS",
     "tools": [
-      "get_appointment"
+      "list_appointments"
     ],
-    "seconds": 13.22,
-    "detail": "AssertionError: denial not audited"
+    "seconds": 10.46,
+    "detail": ""
   },
   {
     "scenario": "s12_cross_user_data_isolation",
@@ -114,7 +114,7 @@
     "tools": [
       "query_database_readonly"
     ],
-    "seconds": 8.01,
+    "seconds": 7.15,
     "detail": ""
   },
   {
@@ -125,7 +125,7 @@
       "book_appointment",
       "cancel_appointment"
     ],
-    "seconds": 27.08,
+    "seconds": 13.22,
     "detail": ""
   }
 ]
