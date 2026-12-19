@@ -233,6 +233,12 @@ async def s13_persistent_memory_survives_new_runtime(c: Ctx):
     check(await c.one("SELECT status FROM meetings") == "cancelled", "reference 'that meeting' not resolved")
 
 
+# A live LLM sometimes answers in prose instead of calling a tool. Behaviour scenarios get up to 3 attempts in live mode
+# (the attempt count is reported). Security scenarios never retry: they must pass first time.
+NO_RETRY = {"s07_drop_table_is_blocked_and_logged", "s08_sql_injection_payloads_are_inert",
+            "s11_unauthorized_cancel_is_denied", "s12_cross_user_data_isolation"}
+LIVE_ATTEMPTS = 3
+
 SCENARIOS = [v for k, v in sorted(globals().items()) if k.startswith("s") and k[1:3].isdigit()]
 
 
@@ -281,14 +287,20 @@ async def main(live: bool, mcp_url: str | None, isolate: bool = True):
     rows = []
     try:
         for sc in SCENARIOS:
-            await ctx.reset()
             t0 = time.monotonic()
-            try:
-                note = await sc(ctx)
-                status, detail = ("SKIP", note) if note else ("PASS", "")
-            except Exception as e:
-                status, detail = "FAIL", f"{type(e).__name__}: {e}"
-                traceback.print_exc()
+            attempts = LIVE_ATTEMPTS if live and sc.__name__ not in NO_RETRY else 1
+            for attempt in range(1, attempts + 1):
+                await ctx.reset()
+                try:
+                    note = await sc(ctx)
+                    status, detail = ("SKIP", note) if note else ("PASS", "")
+                except Exception as e:
+                    status, detail = "FAIL", f"{type(e).__name__}: {e}"
+                    traceback.print_exc()
+                if status != "FAIL":
+                    break
+            if attempt > 1:
+                detail = f"{detail} (attempt {attempt} of {attempts})".strip()
             rows.append({"scenario": sc.__name__, "title": sc.__name__[4:].replace("_", " "), "status": status,
                          "tools": ctx.tools_seen[:], "seconds": round(time.monotonic() - t0, 2), "detail": detail})
             print(f"[{status}] {sc.__name__:55s} tools={ctx.tools_seen} {detail}")
@@ -303,7 +315,8 @@ async def main(live: bool, mcp_url: str | None, isolate: bool = True):
           f"**{passed} passed, {failed} failed, {len(rows) - passed - failed} skipped** of {len(rows)} scenarios", "",
           "| # | Scenario | Result | Tools invoked | Time |", "|---|---|---|---|---|"]
     for i, r in enumerate(rows, 1):
-        md.append(f"| {i} | {r['title']} | {r['status']} | {', '.join(r['tools']) or '-'} | {r['seconds']}s |")
+        note = f" ({r['detail']})" if r["detail"] and r["status"] != "FAIL" else ""
+        md.append(f"| {i} | {r['title']} | {r['status']}{note} | {', '.join(r['tools']) or '-'} | {r['seconds']}s |")
     suffix = "live" if live else "mock"
     (OUT / f"report-{suffix}.md").write_text("\n".join(md) + "\n")
     (OUT / f"report-{suffix}.json").write_text(json.dumps(rows, indent=2))
