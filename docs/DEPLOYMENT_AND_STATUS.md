@@ -62,7 +62,18 @@ Browser (Amplify) -> API Gateway -> ECS container (REST / MCP / agent) -> RDS. I
 4. **Optional hardening:** put an Application Load Balancer or a fixed IP in front of ECS so the gateway never needs repointing; restrict the app security group to API Gateway only.
 5. Run the test suite where Postgres is available (`docker compose up db` or a local install) before further changes.
 
-## 7. Redeploying after a code change
+## 7. Automatic deploys (CI/CD)
+
+Every push to `main` from any laptop runs `.github/workflows/ci.yml` (tests + evaluations). When it passes, `.github/workflows/deploy.yml` ships the code to AWS by itself:
+
+1. **backend** - `deploy/deploy_backend.sh`: packages the commit to S3, redeploys the ECS service, waits for it, repoints API Gateway at the new task.
+2. **frontend** - `deploy/build_amplify_site.py` builds the console page, then `aws amplifygen3 deploy -e production --prebuilt public` publishes it to Amplify.
+
+AWS access uses GitHub OIDC: the IAM role `meetops-github-deploy` can be assumed only by this repo's `main` branch, with short-lived tokens and no stored keys. A failed test blocks the deploy. Run it manually from the repo's **Actions -> deploy -> Run workflow** button.
+
+Typical flow on any machine: `git clone`, edit, `git push origin main`, then watch **Actions**; the site updates in about 5-8 minutes.
+
+## 8. Redeploying by hand (fallback)
 
 ```
 git archive -o src.zip HEAD
@@ -75,11 +86,11 @@ aws apigatewayv2 update-integration --api-id j1dois3q5m --integration-id th88mgs
 cd deploy/amplify-site && aws amplifygen3 deploy -e production --prebuilt public
 ```
 
-## 8. Cleanup (stops all cost)
+## 9. Cleanup (stops all cost)
 
-Delete in this order: Amplify app `meetops-console`; API Gateway `j1dois3q5m`; ECS service `meetops` (scale to 0 first) and cluster; RDS `meetops-db` (take a final snapshot if you want the data); Secrets Manager `meetops/app`; the S3 build bucket; SES identities; CloudWatch log group `/ecs/meetops`; security groups and VPC; IAM roles `meetops-task*`. In Google Cloud, delete the OAuth client or the project.
+Delete in this order: Amplify app `meetops-console`; API Gateway `j1dois3q5m`; ECS service `meetops` (scale to 0 first) and cluster; RDS `meetops-db` (take a final snapshot if you want the data); Secrets Manager `meetops/app`; the S3 build bucket; SES identities; CloudWatch log group `/ecs/meetops`; security groups and VPC; IAM roles `meetops-task*` and `meetops-github-deploy` (plus the GitHub OIDC provider). In Google Cloud, delete the OAuth client or the project.
 
-## 9. Security notes
+## 10. Security notes
 
 - Secrets live only in Secrets Manager and a git-ignored `.env`; nothing sensitive is committed (`.env*` and `CLAUDE.md` are ignored).
 - Refresh tokens are stored Fernet-encrypted; session tokens are stored hashed.

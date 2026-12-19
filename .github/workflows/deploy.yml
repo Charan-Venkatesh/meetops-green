@@ -1,0 +1,51 @@
+name: deploy
+# After CI (tests + evals) passes on main: ship the backend to ECS and the console to Amplify.
+# AWS access is short-lived OIDC (no stored keys): the role below only trusts this repo's main branch.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency: {group: deploy, cancel-in-progress: false}
+
+env:
+  AWS_REGION: ap-southeast-2
+  ROLE_ARN: arn:aws:iam::491521241608:role/meetops-github-deploy
+
+jobs:
+  backend:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ github.event.workflow_run.head_sha || github.sha }}"}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with: {role-to-assume: "${{ env.ROLE_ARN }}", aws-region: "${{ env.AWS_REGION }}"}
+      - run: bash deploy/deploy_backend.sh
+
+  frontend:
+    needs: backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ github.event.workflow_run.head_sha || github.sha }}"}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python deploy/build_amplify_site.py
+      - name: Install the latest AWS CLI v2 (needs the amplifygen3 commands)
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfo awscliv2.zip https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip
+          unzip -q awscliv2.zip && sudo ./aws/install --update
+          aws amplifygen3 help > /dev/null
+      - uses: aws-actions/configure-aws-credentials@v4
+        with: {role-to-assume: "${{ env.ROLE_ARN }}", aws-region: "${{ env.AWS_REGION }}"}
+      - name: Publish to Amplify (production)
+        working-directory: deploy/amplify-site
+        run: aws amplifygen3 deploy -e production --prebuilt public
