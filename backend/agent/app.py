@@ -1,5 +1,7 @@
 """Agent runtime HTTP interface: /agent/chat, /agent/sessions, /agent/runs/{id} (+ static console)."""
 
+import asyncio
+import logging
 import pathlib
 import uuid
 from contextlib import asynccontextmanager
@@ -29,9 +31,14 @@ class VoiceLogIn(BaseModel):
 _VOICE_LOG: dict[int, list] = {}          # in-memory only (last ~200 status lines per user); never persisted
 
 
+log = logging.getLogger(__name__)
+_BG: set = set()          # strong refs so background runs are not garbage-collected
+
+
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     conversation_id: str | None = None
+    background: bool = False           # return at once (202) and let the client poll /agent/runs/{id}: slow bookings outlast the API gateway's 30 s limit
     run_id: str | None = None          # optional client-chosen id so a UI can poll /agent/runs/{id} live
 
 
@@ -55,7 +62,28 @@ def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
                 rid = uuid.UUID(body.run_id)
             except ValueError:
                 raise NotFoundError("invalid run_id")
-        return await executor.chat(who, token, body.message, body.conversation_id, rid)
+        if not body.background:
+            return await executor.chat(who, token, body.message, body.conversation_id, rid)
+        rid = rid or uuid.uuid4()
+        if body.conversation_id:                      # reject a foreign/unknown conversation now, not silently in the background
+            try:
+                cu = uuid.UUID(body.conversation_id)
+            except ValueError:
+                raise NotFoundError("conversation not found")
+            if await db.rw.fetchval("SELECT 1 FROM conversations WHERE id=$1 AND user_id=$2", cu, who.user_id) is None:
+                raise NotFoundError("conversation not found")
+
+        async def work():
+            try:
+                await executor.chat(who, token, body.message, body.conversation_id, rid)
+            except Exception:
+                log.exception("background agent run %s failed", rid)
+                await db.rw.execute("UPDATE agent_runs SET status='failed', final_answer=$2 WHERE id=$1 AND status='running'",
+                                    rid, "Something went wrong before I could finish. Nothing was changed; please try again.")
+        t = asyncio.create_task(work())
+        _BG.add(t)
+        t.add_done_callback(_BG.discard)
+        return JSONResponse({"run_id": str(rid), "status": "running"}, status_code=202)
 
     @r.post("/agent/transcribe")
     async def transcribe_audio(request: Request, c: C):

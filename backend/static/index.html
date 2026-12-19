@@ -456,8 +456,11 @@ async function send(text){const m=text.trim();if(!m||S.busy)return;S.busy=true;a
  const bub=addMsg('agent','<span class="spinner"></span> <span id="wait">Thinking…</span>').querySelector('.bubble');$('mind-pill').textContent='running';mindRender([],true);const t0=Date.now();
  clock=setInterval(()=>{const w=$('wait');if(w)w.textContent=`Thinking… ${Math.round((Date.now()-t0)/1000)}s`},500);
  pollT=setInterval(async()=>{try{const d=await api('/agent/runs/'+rid);mindRender(d.steps,true)}catch{}},900);
- try{const j=await api('/agent/chat',{method:'POST',body:JSON.stringify({message:m,conversation_id:S.convo,run_id:rid})});S.convo=j.conversation_id;S.lastRun=j.run_id;clearInterval(pollT);clearInterval(clock);
-  const d=await api('/agent/runs/'+j.run_id);mindRender(d.steps,false);$('mind-pill').textContent=j.status+' · '+(j.latency_ms/1000).toFixed(1)+'s';if(HF.on)HF.say(j.answer);await typeOut(bub,j.answer,j.tools_called,j.run_id);load();loadRunsQuiet()}
+ try{await api('/agent/chat',{method:'POST',body:JSON.stringify({message:m,conversation_id:S.convo,run_id:rid,background:true})});
+  let d=null;const dl=Date.now()+170000;while(Date.now()<dl){await new Promise(z=>setTimeout(z,1200));try{d=await api('/agent/runs/'+rid)}catch{d=null;continue}if(d.run.status!=='running')break}
+  if(!d||d.run.status==='running')throw new Error('That is taking too long. Check Runs in a moment; nothing is lost.');
+  const R=d.run,j={conversation_id:R.conversation_id,run_id:R.id,answer:R.final_answer||'',status:R.status,latency_ms:R.latency_ms||0,tools_called:[...new Set(d.steps.filter(x=>x.kind==='tool_call'&&x.tool_name).map(x=>x.tool_name))]};
+  S.convo=j.conversation_id;S.lastRun=j.run_id;clearInterval(pollT);clearInterval(clock);mindRender(d.steps,false);$('mind-pill').textContent=j.status+' · '+(j.latency_ms/1000).toFixed(1)+'s';if(HF.on)HF.say(j.answer);await typeOut(bub,j.answer,j.tools_called,j.run_id);load();loadRunsQuiet()}
  catch(e){clearInterval(pollT);clearInterval(clock);bub.innerHTML='I couldn’t complete that: '+esc(e.message);$('mind-pill').textContent='error'}
  S.busy=false}
 function autosize(){const t=$('chat-input');t.style.height='auto';t.style.height=Math.min(120,t.scrollHeight)+'px'}

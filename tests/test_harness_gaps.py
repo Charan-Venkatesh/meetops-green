@@ -71,3 +71,20 @@ async def test_ready_reports_database_state(db):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         r = await c.get("/ready")
     assert r.status_code == 200 and r.json()["status"] == "ready"
+
+
+async def test_background_chat_returns_at_once_and_finishes(web, db):
+    import asyncio
+    r = await web.post("/agent/chat", json={"message": "hi", "background": True}, headers=A)
+    assert r.status_code == 202
+    rid = r.json()["run_id"]
+    for _ in range(50):
+        got = await web.get(f"/agent/runs/{rid}", headers=A)          # 404 until the run row exists
+        if got.status_code == 200 and got.json()["run"]["status"] != "running":
+            run = got.json()["run"]
+            break
+        await asyncio.sleep(0.1)
+    assert run["status"] == "completed" and run["final_answer"]
+    assert (await web.get(f"/agent/runs/{rid}", headers=R)).status_code == 404
+    foreign = await web.post("/agent/chat", json={"message": "x", "background": True, "conversation_id": run["conversation_id"]}, headers=R)
+    assert foreign.status_code == 404
