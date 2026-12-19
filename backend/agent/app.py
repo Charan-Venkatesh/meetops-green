@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import pathlib
+import time
 import uuid
 from contextlib import asynccontextmanager
 from typing import Annotated
@@ -16,7 +17,7 @@ from ..core.config import get_settings
 from ..core.db import Database
 from ..core.errors import NotFoundError
 from ..security.auth import Principal, authenticate, extract_bearer
-from .executor import AgentExecutor
+from .executor import AgentExecutor, recover_stale_runs
 from .speech import MAX_BYTES, transcribe
 from .llm import LLMProvider, NvidiaLLM
 
@@ -64,26 +65,21 @@ def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
                 raise NotFoundError("invalid run_id")
         if not body.background:
             return await executor.chat(who, token, body.message, body.conversation_id, rid)
-        rid = rid or uuid.uuid4()
-        if body.conversation_id:                      # reject a foreign/unknown conversation now, not silently in the background
-            try:
-                cu = uuid.UUID(body.conversation_id)
-            except ValueError:
-                raise NotFoundError("conversation not found")
-            if await db.rw.fetchval("SELECT 1 FROM conversations WHERE id=$1 AND user_id=$2", cu, who.user_id) is None:
-                raise NotFoundError("conversation not found")
+        # Persist the conversation turn and the run row BEFORE acknowledging: an immediate poll always finds the run,
+        # and if the process dies mid-run the row is recovered to a terminal status (executor.recover_stale_runs).
+        t0 = time.monotonic()
+        cid, state, rid = await executor.start_run(who, body.message, body.conversation_id, rid)
 
         async def work():
             try:
-                await executor.chat(who, token, body.message, body.conversation_id, rid)
+                await executor.execute(who, token, body.message, cid, state, rid, t0)
             except Exception:
                 log.exception("background agent run %s failed", rid)
-                await db.rw.execute("UPDATE agent_runs SET status='failed', final_answer=$2 WHERE id=$1 AND status='running'",
-                                    rid, "Something went wrong before I could finish. Nothing was changed; please try again.")
+                await recover_stale_runs(db, stale_after_s=0, run_id=rid)       # finalize from what was recorded
         t = asyncio.create_task(work())
         _BG.add(t)
         t.add_done_callback(_BG.discard)
-        return JSONResponse({"run_id": str(rid), "status": "running"}, status_code=202)
+        return JSONResponse({"run_id": str(rid), "conversation_id": cid, "status": "running"}, status_code=202)
 
     @r.post("/agent/transcribe")
     async def transcribe_audio(request: Request, c: C):
@@ -154,6 +150,7 @@ def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
             u = uuid.UUID(run_id)
         except ValueError:
             raise NotFoundError("run not found")
+        await recover_stale_runs(db, run_id=u, user_id=who.user_id)     # a silent, dead run becomes terminal when polled
         row = await db.rw.fetchrow("SELECT * FROM agent_runs WHERE id=$1 AND user_id=$2", u, who.user_id)
         if row is None:
             raise NotFoundError("run not found")
@@ -174,6 +171,7 @@ def create_agent_app(db: Database | None = None, llm: LLMProvider | None = None,
     async def lifespan(app: FastAPI):
         if manage_db:
             await db.start()
+        await recover_stale_runs(db)
         yield
         if manage_db:
             await db.stop()

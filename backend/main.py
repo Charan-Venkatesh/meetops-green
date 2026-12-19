@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
 from .agent.app import STATIC, build_agent_router
+from .agent.executor import recover_stale_runs
 from .agent.llm import NvidiaLLM
 from .api.app import build_router, install_handlers
 from .api.connectors import build_auth_router, build_connector_router
@@ -37,6 +38,7 @@ def create_combined_app(db: Database | None = None, llm=None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         await db.start()
+        await recover_stale_runs(db)          # finish runs whose previous process was interrupted
         if settings.run_outbox_worker:
             worker.start()
         async with mcp.session_manager.run():

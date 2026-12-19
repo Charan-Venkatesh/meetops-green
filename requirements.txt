@@ -12,3 +12,4 @@ tzdata
 aiosmtpd>=1.4
 cryptography>=42
 boto3>=1.34
+pyyaml>=6
