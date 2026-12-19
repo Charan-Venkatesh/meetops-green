@@ -625,6 +625,7 @@ const V=['home','assistant','calendar','meetings','traces','connections'],hv=loc
 (function(){const API=window.MEETOPS_API||'',LS=localStorage,$$=id=>document.getElementById(id),L=$$('login');
  let hash=location.hash||'',q=hash.startsWith('#/login?')?new URLSearchParams(hash.slice(8)):null,err=null;
  if(q){history.replaceState(null,'','#/home');err=q.get('error');const t=q.get('token');if(t){LS.setItem('mo_token',t);LS.setItem('mo_mode','google');
+  if(q.get('gmail')==='0')setTimeout(()=>alert('You signed in, but Google did not allow MeetOps to send email from your Gmail, so invites to people outside AWS-verified addresses will not be delivered.\n\nClick Sign out, sign in again, and on Google\'s permission page tick "Select all" (or every box) before Continue.'),900);
   if(q.get('new'))fetch(API+'/me/timezone',{method:'POST',headers:{'Authorization':'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify({timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'})}).catch(()=>{})}}
  const showLogin=m=>{if(m){$$('login-err').textContent=m;$$('login-err').hidden=false}L.hidden=false};
  const forget=()=>{LS.setItem('mo_token','');LS.setItem('mo_mode','')};

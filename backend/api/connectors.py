@@ -117,7 +117,7 @@ def build_auth_router(db: Database) -> APIRouter:
             return back("error=" + quote("Could not complete the Google sign-in; try again"))
         if res["new"]:
             await login.welcome_mail(res["email"], res["name"], res["calendar"])
-        return back(f"token={quote(res['token'])}&new={int(res['new'])}")
+        return back(f"token={quote(res['token'])}&new={int(res['new'])}&gmail={int(bool(res.get('gmail')))}")
 
     @r.get("/me")
     async def me(who: P):
