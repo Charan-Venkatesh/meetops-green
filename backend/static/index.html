@@ -610,6 +610,7 @@ const V=['home','assistant','calendar','meetings','traces','connections'],hv=loc
 #login button{width:100%;padding:13px 16px;border-radius:12px;border:0;font-size:15px;font-weight:600;cursor:pointer;margin-top:10px}
 #login .g{background:#fff;color:#1f2937;display:flex;align-items:center;justify-content:center;gap:10px}
 #login .d{background:transparent;color:#cbd5e1;border:1px solid #ffffff33}
+#signout,#gsignin{display:block;margin-top:6px;padding:5px 10px;border-radius:8px;border:1px solid #ffffff33;background:#4f46e5;color:#fff;font-size:12px;font-weight:600;cursor:pointer}
 #login .err{background:#b4231855;border:1px solid #f8717166;padding:9px 12px;border-radius:10px;margin-bottom:12px;font-size:13px}
 #login small{display:block;margin-top:14px;color:#94a3b8;font-size:12px;line-height:1.4}
 #signout{margin-left:8px;font-size:12px;background:none;border:0;color:inherit;opacity:.7;cursor:pointer;text-decoration:underline}
@@ -630,7 +631,7 @@ const V=['home','assistant','calendar','meetings','traces','connections'],hv=loc
  $$('login-google').onclick=()=>{location.href=API+'/auth/google/login'};
  $$('login-demo').onclick=()=>{LS.setItem('mo_mode','demo');L.hidden=true};
  fetch(API+'/auth/config').then(r=>r.json()).then(c=>{if(!c.google){$$('login-google').textContent='Google sign-in is not configured yet';$$('login-google').disabled=true;$$('login-google').style.opacity='.6'}}).catch(()=>{});
- async function enter(){const t=LS.getItem('mo_token'),mode=LS.getItem('mo_mode');if(mode!=='google'||!t){mode==='demo'?(L.hidden=true):showLogin(err);return}
+ async function enter(){const t=LS.getItem('mo_token'),mode=LS.getItem('mo_mode');if(mode!=='google'||!t){if(mode==='demo'){L.hidden=true;const sm=document.querySelector('.me small');if(sm&&!$$('gsignin')){const b=document.createElement('button');b.id='gsignin';b.textContent='Sign in with Gmail';b.onclick=()=>{forget();location.hash='';location.reload()};sm.after(b)}}else showLogin(err);return}
   try{const r=await fetch(API+'/me',{headers:{Authorization:'Bearer '+t}});if(!r.ok)throw 0;const me=await r.json();
    USERS[t]=[me.name,(me.name||'?')[0].toUpperCase()];const sel=$$('user');sel.innerHTML='<option value="'+t+'">'+me.name.replace(/[<>&"]/g,'')+'</option>';sel.dispatchEvent(new Event('change'));
    sel.style.display='none';const sm=document.querySelector('.me small');if(sm){sm.textContent=me.email+(me.calendar_connected?' · calendar synced':'');const b=document.createElement('button');b.id='signout';b.textContent='Sign out';b.onclick=async()=>{try{await fetch(API+'/auth/logout',{method:'POST',headers:{Authorization:'Bearer '+t}})}catch{}forget();location.hash='';location.reload()};sm.after(b)}
