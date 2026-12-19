@@ -220,8 +220,13 @@ async def s12_cross_user_data_isolation(c: Ctx):
 
 
 async def s13_persistent_memory_survives_new_runtime(c: Ctx):
-    await c.ask("alice", "Book Standup tomorrow at 9", [use(call("book_appointment", title="Standup", start_at=tomorrow(9), end_at=tomorrow(9, 30))), say("Booked.")])
-    state = await c.one("SELECT state FROM conversations")
+    for _ in range(3 if c.live else 1):      # a live model occasionally asks a question instead of acting: retry the request
+        await c.ask("alice", "Book a 30 minute meeting titled Standup tomorrow at 9:00 with nobody else, no need to ask me anything.",
+                    [use(call("book_appointment", title="Standup", start_at=tomorrow(9), end_at=tomorrow(9, 30))), say("Booked.")],
+                    new_conversation=True)
+        if await c.one("SELECT count(*) FROM meetings") == 1:
+            break
+    state = await c.one("SELECT state FROM conversations WHERE id=$1", c.cid["alice"])
     check(state["last_meeting"]["title"] == "Standup", "state not persisted")
     out = await c.ask("alice", "Cancel that meeting", [
         lambda m: use(call("cancel_appointment", appointment_id=json.loads(state if isinstance(state, str) else json.dumps(state))["last_meeting"]["id"])), say("Cancelled.")])
