@@ -52,8 +52,8 @@ Reviewer access: demo bearer tokens `demo-alice-token`, `demo-rahul-token`, `dem
 | # | Item | Why it matters | Who |
 |---|---|---|---|
 | P1 | Rotate the NVIDIA API key (shared in chat earlier), then update AWS secret `meetops/app` and GitHub secret `NVIDIA_API_KEY` | Key exposure | You, then me |
-| P2 | Turn off or restrict the shared demo users once reviewers are done | Anyone can use them on the public site | Me, on request |
-| P3 | Restrict the ECS security group so only API Gateway can reach port 8080 | Today the container is reachable directly, bypassing the gateway rate limit | Me, on request |
+| P2 | ~~Restrict the shared demo users~~ **Done (19 Dec 2026):** demo AI calls are capped at 300 per UTC day (`DEMO_DAILY_AGENT_CALLS`); set `DEMO_ENABLED=false` in the task definition to switch the demo accounts off when review ends | Protects the NVIDIA quota | Done |
+| P3 | ~~Stop direct access to the container~~ **Done (19 Dec 2026):** API Gateway adds a secret header (`x-origin-secret`, stored in Secrets Manager) and the app returns 403 to anything without it, except `/health`, `/ready` and its own loopback calls. CORS is limited to `https://meetops-console.amplify.app` | Container was reachable directly, bypassing the gateway rate limit | Done |
 | P4 | Complete your own Gmail sign-in so invites send from your address | Bhavyasri's first invite is unsent (AWS email reaches only verified addresses) | You, then me |
 | P5 | Email to anyone without Gmail sign-in: appeal the SES sandbox denial or verify a domain | Without it, delivery depends on the organizer's Gmail | You (domain), me |
 | P6 | Google app verification (demo video) | Removes the "unverified app" warning and the 100-user cap | You |

@@ -44,6 +44,13 @@ Browser (Amplify) -> API Gateway -> ECS container (REST / MCP / agent) -> RDS. I
 - NVIDIA API: free catalog key, rate limited.
 - Resend: not used (needs a domain we do not own).
 
+## 4b. Hardening in place (19 Dec 2026)
+
+- **Origin secret:** API Gateway adds `x-origin-secret` (value in Secrets Manager `meetops/app` as `ORIGIN_SECRET`); the app answers 403 to any request without it, except `/health`, `/ready` and loopback calls (the agent calls its own MCP server). Unset `ORIGIN_SECRET` = open (local and Docker Compose).
+- **CORS** limited to `https://meetops-console.amplify.app` (`CORS_ORIGINS`).
+- **Demo accounts:** AI calls capped per UTC day (`DEMO_DAILY_AGENT_CALLS=300`); `DEMO_ENABLED=false` switches them off.
+- **API Gateway 30 s limit:** a slow multi-step assistant request can return 503 at about 30 s even though the container finishes it. Ask a simpler question or retry.
+
 ## 5. Known limits
 
 - **SES is in sandbox** and AWS denied production access: SES only reaches verified addresses. Hence sending from the organizer's Gmail.
