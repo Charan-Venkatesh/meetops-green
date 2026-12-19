@@ -2,6 +2,7 @@
 
 In docker-compose the same code runs as THREE separate containers (api, mcp-server, agent);
 here they are mounted together because most PaaS hosts expose one port per service."""
+import hmac
 import logging
 import os
 import time
@@ -66,6 +67,38 @@ def create_combined_app(db: Database | None = None, llm=None) -> FastAPI:
             q.append(now)
             if len(hits) > 5000:
                 hits.pop(next(iter(hits)))
+        return await call_next(request)
+
+    # Shared demo accounts (for reviewers): switch off with DEMO_ENABLED=false, and cap the costly AI calls per UTC day.
+    demo_enabled = os.getenv("DEMO_ENABLED", "true").lower() != "false"
+    demo_cap = int(os.getenv("DEMO_DAILY_AGENT_CALLS", "0"))          # 0 = no cap
+    demo_calls = {"day": "", "n": 0}
+
+    @app.middleware("http")
+    async def demo_guard(request: Request, call_next):
+        auth = request.headers.get("authorization", "")
+        if auth.lower().startswith("bearer demo-") and request.url.path not in ("/health", "/ready"):
+            if not demo_enabled:
+                return JSONResponse({"error": "demo_disabled", "message": "Demo accounts are switched off. Sign in with your Gmail account."}, status_code=403)
+            if demo_cap and request.method == "POST" and request.url.path in ("/agent/chat", "/agent/transcribe"):
+                today = time.strftime("%Y-%m-%d", time.gmtime())
+                if demo_calls["day"] != today:
+                    demo_calls.update(day=today, n=0)
+                if demo_calls["n"] >= demo_cap:
+                    return JSONResponse({"error": "demo_quota", "message": "The shared demo reached its daily AI limit. Sign in with your Gmail account to keep going, or try again tomorrow."}, status_code=429)
+                demo_calls["n"] += 1
+        return await call_next(request)
+
+    # Only traffic that came through API Gateway (it adds this secret header) may reach the app. The container itself is
+    # publicly addressable, so without this anyone could skip the gateway and its rate limits. Added last = outermost.
+    origin_secret = os.getenv("ORIGIN_SECRET", "")
+
+    @app.middleware("http")
+    async def origin_guard(request: Request, call_next):
+        if origin_secret and request.url.path not in ("/health", "/ready"):
+            peer = request.client.host if request.client else ""
+            if peer not in ("127.0.0.1", "::1") and not hmac.compare_digest(request.headers.get("x-origin-secret", ""), origin_secret):
+                return JSONResponse({"error": "forbidden", "message": "Use the public API address."}, status_code=403)
         return await call_next(request)
 
     install_handlers(app)
