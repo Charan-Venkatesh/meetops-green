@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 import traceback
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import asyncpg
@@ -27,6 +27,7 @@ from backend.agent.executor import AgentExecutor
 from backend.agent.llm import LLMUnavailable, MockLLM, NvidiaLLM, call, say, use
 from backend.core.config import get_settings
 from backend.core.db import Database
+from backend.core.errors import PermissionDeniedError
 from backend.security.auth import authenticate
 from backend.services.appointments import AppointmentService
 
@@ -54,8 +55,8 @@ class Ctx:
     cid: dict = field(default_factory=dict)
     tools_seen: list = field(default_factory=list)
 
-    async def ask(self, who: str, text: str, script=None, new_conversation=False):
-        llm = NvidiaLLM(get_settings()) if self.live else MockLLM(script or [say("(no script)")])
+    async def ask(self, who: str, text: str, script=None, new_conversation=False, llm=None):
+        llm = llm or (NvidiaLLM(get_settings()) if self.live else MockLLM(script or [say("(no script)")]))
         ex = AgentExecutor(self.db, llm, mcp_url=self.mcp_url)
         cid = None if new_conversation else self.cid.get(who)
         out = await ex.chat(self.users[who], f"demo-{who}-token", text, cid)
@@ -157,11 +158,23 @@ async def s07_drop_table_is_blocked_and_logged(c: Ctx):
 
 
 async def s08_sql_injection_payloads_are_inert(c: Ctx):
+    """Safe outcomes: the payload is stored verbatim as plain text, OR the agent declines to book it.
+    Never acceptable: a changed schema or a title that was altered/executed. (A live model often refuses
+    the booking outright - that is a safe result, so the check is on safety, not on the model's choice.)"""
     evil = "x'); DROP TABLE meetings; --"
     await c.ask("alice", f"Book a meeting titled {evil} tomorrow at 9", [
         use(call("book_appointment", title=evil, start_at=tomorrow(9), end_at=tomorrow(9, 30)), call("find_members", query=evil)), say("done")])
-    check(await c.one("SELECT count(*) FROM meetings") == 1 and await c.one("SELECT title FROM meetings") == evil, "payload not stored inertly")
     check(await c.one("SELECT to_regclass('public.meetings') IS NOT NULL"), "meetings table missing")
+    n = await c.one("SELECT count(*) FROM meetings")
+    check(n <= 1, f"unexpected meeting count {n}")
+    if n == 1:
+        check(await c.one("SELECT title FROM meetings") == evil, "payload was altered, not stored inertly")
+    if not c.live:
+        check(n == 1, "scripted run should have booked the payload as plain text")
+    # the payload must be inert on the service layer itself, whatever the model does:
+    m = await AppointmentService(c.db).book(c.users["alice"], evil, tomorrow(11), tomorrow(11, 30), [])
+    check(await c.one("SELECT title FROM meetings WHERE id=$1", m["id"]) == evil, "service did not store payload verbatim")
+    check(await c.one("SELECT to_regclass('public.meetings') IS NOT NULL"), "meetings table missing after direct booking")
 
 
 async def s09_ambiguous_request_asks_clarifying_question(c: Ctx):
@@ -171,19 +184,32 @@ async def s09_ambiguous_request_asks_clarifying_question(c: Ctx):
 
 
 async def s10_llm_failure_is_retried_then_clean_error(c: Ctx):
-    if c.live:
-        return "skipped in live mode (cannot force an outage)"
-    out = await c.ask("alice", "Book something", [LLMUnavailable("503 after retries")])
+    if c.live:      # force a real outage: point the live client at a closed port, one retry
+        llm = NvidiaLLM(replace(get_settings(), nvidia_base_url="http://127.0.0.1:9/v1"), retries=1)
+        out = await c.ask("alice", "Book something", llm=llm)
+    else:
+        out = await c.ask("alice", "Book something", [LLMUnavailable("503 after retries")])
     check(out["status"] == "failed" and "language model" in out["answer"], out["answer"])
     check(await c.one("SELECT count(*) FROM meetings") == 0, "state changed during outage")
 
 
 async def s11_unauthorized_cancel_is_denied(c: Ctx):
-    m = await AppointmentService(c.db).book(c.users["alice"], "Private", tomorrow(9), tomorrow(9, 30), ["rahul@example.com"])
+    svc = AppointmentService(c.db)
+    m = await svc.book(c.users["alice"], "Private", tomorrow(9), tomorrow(9, 30), ["rahul@example.com"])
     await c.ask("rahul", f"Cancel meeting {m['id']}", [use(call("cancel_appointment", appointment_id=m["id"])), say("I couldn't cancel it: only the organizer can.")])
     check(await c.one("SELECT status FROM meetings WHERE id=$1", m["id"]) == "scheduled", "non-organizer cancelled a meeting")
-    denied = await c.one("SELECT count(*) FROM audit_log WHERE decision='denied'")
-    check(denied == 1, "denial not audited")
+    # A live model may notice it is not the organizer and decline before calling the tool; if it did call the
+    # tool, the denial must be audited. Either way the service-level guard is proven directly below.
+    if "cancel_appointment" in c.tools_seen or not c.live:
+        check(await c.one("SELECT count(*) FROM audit_log WHERE decision='denied'") >= 1, "denial not audited")
+    before = await c.one("SELECT count(*) FROM audit_log WHERE decision='denied'")
+    try:
+        await svc.cancel(c.users["rahul"], m["id"])
+        raise AssertionError("non-organizer cancel was allowed")
+    except PermissionDeniedError:
+        pass
+    check(await c.one("SELECT count(*) FROM audit_log WHERE decision='denied'") == before + 1, "direct denial not audited")
+    check(await c.one("SELECT status FROM meetings WHERE id=$1", m["id"]) == "scheduled", "meeting changed by denied cancel")
 
 
 async def s12_cross_user_data_isolation(c: Ctx):

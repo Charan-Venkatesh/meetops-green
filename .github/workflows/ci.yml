@@ -29,3 +29,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t meetops .
+  compose:                       # proves `docker compose up` works: db + migrate + api + mcp + agent + mail sink
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build --wait --wait-timeout 300 api mcp-server agent mailpit
+      - name: Services answer
+        run: |
+          curl -sf http://localhost:8000/ready
+          curl -sf http://localhost:8002/ready
+          curl -s -o /dev/null -w "mcp %{http_code}\n" http://localhost:8001/mcp     # 4xx without a token = it is up and enforcing auth
+      - name: Book a meeting over REST, expect the invitation in the mail sink
+        run: |
+          D=$(date -u -d "+3 days" +%Y-%m-%dT10:00:00); E=$(date -u -d "+3 days" +%Y-%m-%dT10:30:00)
+          curl -sf -X POST http://localhost:8000/appointments -H "Authorization: Bearer demo-alice-token" \
+            -H "Content-Type: application/json" -H "Idempotency-Key: ci-compose-1" \
+            -d "{\"title\":\"Compose smoke\",\"start_at\":\"$D\",\"end_at\":\"$E\",\"member_emails\":[\"rahul@example.com\"]}"
+          for i in $(seq 1 20); do
+            N=$(curl -s http://localhost:8025/api/v1/messages | python3 -c "import sys,json;print(json.load(sys.stdin).get('total',0))")
+            [ "$N" -ge 1 ] && break; sleep 2
+          done
+          echo "mails in sink: $N"; test "$N" -ge 1
+      - name: Evaluations inside the compose network
+        run: docker compose run --rm evals
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color --tail 80
+      - run: docker compose down -v
+        if: always()
+
