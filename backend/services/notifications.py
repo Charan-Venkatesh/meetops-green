@@ -192,9 +192,11 @@ class OutboxWorker:
                         "WHERE mm.meeting_id=$1 ORDER BY (mm.role='organizer') DESC, u.name", r["meeting_id"])]
                     msg = build_message(r, dict(m), self.s.sender_email, dict(rcpt) if rcpt else None, names)
                     if await self.google.has(m["organizer_id"]):      # organiser connected Gmail: send AS them
-                        await self.google.send(m["organizer_id"], msg, m["organizer_name"])
+                        sender = await self.google.send(m["organizer_id"], msg, m["organizer_name"])
+                        log.info("outbox %s sent via Gmail as %s to %s", r["id"], sender, r["recipient_email"])
                     else:
                         await self._send(msg)
+                        log.info("outbox %s sent via %s to %s", r["id"], self.s.email_backend, r["recipient_email"])
                     await c.execute("UPDATE notification_outbox SET status='sent', sent_at=now(), attempts=attempts+1, "
                                     "last_error=NULL WHERE id=$1", r["id"])
                 except Exception as e:

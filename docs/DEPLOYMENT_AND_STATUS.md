@@ -1,0 +1,86 @@
+# MeetOps - what we built, what is hosted, status and next steps
+
+_Last updated: 19 December 2026_
+
+MeetOps is an autonomous scheduling service with two interfaces over one service layer: a **REST API** and an **MCP server** (19 tools). An AI agent (NVIDIA `nemotron-3-ultra`) books, reschedules and cancels meetings, manages contacts and groups, and emails invitations.
+
+## 1. What we built (in order)
+
+1. **Core service** - FastAPI REST + FastMCP, shared service layer, PostgreSQL with an exclusion constraint against double-booking, transactional outbox for email, idempotency keys, audit log, sqlglot SQL guard with a read-only DB role.
+2. **Agent loop** - NVIDIA LLM tool calling with memory, voice input (browser mic -> transcribe -> agent).
+3. **UI** - single-page console (chat, calendar, people, audit) with voice.
+4. **Contacts and groups** - up to 20 contacts per person, bulk import ("Name, email" lines), named groups, one shared meeting or separate back-to-back meetings.
+5. **Google sign-in ("Continue with Gmail")** - identity, free/busy sync (`calendar.freebusy`) and permission to send invites from the organizer's own Gmail (`gmail.send`).
+6. **Email** - three back ends: SMTP, Amazon SES, Resend. Invites are sent from the organizer's Gmail when connected, otherwise through the configured back end.
+7. **Tests** - 168 tests (REST, MCP, agent, groups, Google login), plus evaluation scripts in `evaluations/`.
+
+## 2. What is hosted on AWS (region ap-southeast-2)
+
+| Piece | Service | Purpose |
+|---|---|---|
+| App container | ECS Fargate (cluster/service `meetops`), image `python:3.12-slim`, code pulled from S3 `src.zip` at start | Runs REST + MCP + agent + outbox worker on port 8080 |
+| Database | RDS PostgreSQL 16 (`meetops-db`) | All data |
+| Secrets | Secrets Manager `meetops/app` | DB passwords, NVIDIA key, Google client ID/secret, token-encryption key |
+| Email | Amazon SES (sandbox) | Fallback sender; reaches only verified addresses |
+| HTTPS API | API Gateway HTTP API `j1dois3q5m` -> ECS public DNS | Public `https://j1dois3q5m.execute-api.ap-southeast-2.amazonaws.com` |
+| Front end | Amplify Gen 3 static site `meetops-console` | Public site **https://meetops-console.amplify.app** (+ `/privacy.html`, `/terms.html`) |
+| Build artifact | S3 `meetops-build-...-apse2` | Holds `src.zip` |
+| Logs | CloudWatch `/ecs/meetops` | Debugging |
+| IAM | `meetops-task-execution`, `meetops-task` | Task permissions (SES send, secrets read) |
+
+Why API Gateway and not CloudFront or a load balancer: CloudFront is blocked until the AWS project is verified, and a load balancer costs extra.
+
+**Google Cloud project:** OAuth client "MeetOps web", consent screen published to **Production**, Calendar API and Gmail API enabled, scopes `openid email profile calendar.freebusy gmail.send`.
+
+## 3. How a request flows
+
+Browser (Amplify) -> API Gateway -> ECS container (REST / MCP / agent) -> RDS. Invites go out through the outbox worker: Gmail API as the organizer, or SES if the organizer has not connected Gmail.
+
+## 4. Balance and cost (checked 19 Dec 2026)
+
+- AWS plan: **Free**, status active. Remaining credits: **about USD 139.42**, expiring **18 June 2027**.
+- Cost this month so far: effectively USD 0 (covered by credits). Estimated run rate if left on: about **USD 35 per month** (Fargate task, RDS, public IPv4 and API Gateway).
+- Google Cloud: no billing set up (free trial not started); APIs used are free.
+- NVIDIA API: free catalog key, rate limited.
+- Resend: not used (needs a domain we do not own).
+
+## 5. Known limits
+
+- **SES is in sandbox** and AWS denied production access: SES only reaches verified addresses. Hence sending from the organizer's Gmail.
+- **Gmail send is a sensitive scope.** Users see Google's "unverified app" warning (Advanced -> Go to MeetOps) and the app is capped at 100 users until Google verifies it (needs a demo video).
+- Invites from a user who does not approve the send permission fall back to SES (verified recipients only).
+- Gmail sending limit is about 500 messages a day per account.
+- The ECS public DNS changes on every restart; the API Gateway integration must be repointed (see section 7).
+- Demo users have `@example.com` addresses; invites to them can never be delivered.
+- Docker Compose was written but never run on the dev PC (no Docker there).
+
+## 6. What to do next
+
+1. **Rotate the NVIDIA API key** (it was shared in chat) and update `meetops/app` in Secrets Manager, then redeploy.
+2. **Decide the lifetime.** The stack was meant for two weeks. Delete it when finished (section 8) to stop spend.
+3. **Optional, for production use:** buy a domain -> verify it in Resend or SES (then invites no longer depend on the organizer's Gmail), attach it to Amplify, and submit the Google app for verification to remove the warning and the 100-user cap.
+4. **Optional hardening:** put an Application Load Balancer or a fixed IP in front of ECS so the gateway never needs repointing; restrict the app security group to API Gateway only.
+5. Run the test suite where Postgres is available (`docker compose up db` or a local install) before further changes.
+
+## 7. Redeploying after a code change
+
+```
+git archive -o src.zip HEAD
+aws s3 cp src.zip s3://<build-bucket>/src.zip
+aws ecs update-service --cluster meetops --service meetops --force-new-deployment
+# wait for rollout, read the new task public DNS, then:
+aws apigatewayv2 update-integration --api-id j1dois3q5m --integration-id th88mgs \
+  --integration-uri "http://<task-dns>:8080/{proxy}"
+# front end (after UI change; regenerate deploy/amplify-site/public/index.html):
+cd deploy/amplify-site && aws amplifygen3 deploy -e production --prebuilt public
+```
+
+## 8. Cleanup (stops all cost)
+
+Delete in this order: Amplify app `meetops-console`; API Gateway `j1dois3q5m`; ECS service `meetops` (scale to 0 first) and cluster; RDS `meetops-db` (take a final snapshot if you want the data); Secrets Manager `meetops/app`; the S3 build bucket; SES identities; CloudWatch log group `/ecs/meetops`; security groups and VPC; IAM roles `meetops-task*`. In Google Cloud, delete the OAuth client or the project.
+
+## 9. Security notes
+
+- Secrets live only in Secrets Manager and a git-ignored `.env`; nothing sensitive is committed (`.env*` and `CLAUDE.md` are ignored).
+- Refresh tokens are stored Fernet-encrypted; session tokens are stored hashed.
+- Public endpoints are rate limited per IP; the agent can only run guarded, read-only SQL.
