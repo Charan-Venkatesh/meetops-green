@@ -1,0 +1,33 @@
+name: live-evals
+# Runs the 13 end-to-end scenarios against the REAL NVIDIA model (manual: Actions -> live-evals -> Run workflow).
+# Needs the repository secret NVIDIA_API_KEY. Uses a throwaway Postgres service; nothing in AWS is touched.
+on: workflow_dispatch
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_PASSWORD: postgres}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt aiosmtpd
+      - name: Live evaluations
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          DATABASE_URL_ADMIN: postgresql://postgres:postgres@localhost:5432/meetops_test
+          DATABASE_URL_RW: postgresql://app_rw:app_rw_pw@localhost:5432/meetops_test
+          DATABASE_URL_RO: postgresql://app_ro:app_ro_pw@localhost:5432/meetops_test
+        run: python -m evaluations.run --live
+      - if: always()
+        run: cat evaluations/report-live.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: live-eval-report, path: "evaluations/report-live.*"}
