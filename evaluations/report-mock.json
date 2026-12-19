@@ -7,7 +7,7 @@
       "find_members",
       "book_appointment"
     ],
-    "seconds": 1.31,
+    "seconds": 0.08,
     "detail": ""
   },
   {
@@ -17,7 +17,7 @@
     "tools": [
       "book_appointment"
     ],
-    "seconds": 1.16,
+    "seconds": 0.06,
     "detail": ""
   },
   {
@@ -28,7 +28,7 @@
       "book_appointment",
       "reschedule_appointment"
     ],
-    "seconds": 2.32,
+    "seconds": 0.06,
     "detail": ""
   },
   {
@@ -39,7 +39,7 @@
       "add_member",
       "remove_member"
     ],
-    "seconds": 1.15,
+    "seconds": 0.04,
     "detail": ""
   },
   {
@@ -49,7 +49,7 @@
     "tools": [
       "cancel_appointment"
     ],
-    "seconds": 1.12,
+    "seconds": 0.04,
     "detail": ""
   },
   {
@@ -59,7 +59,7 @@
     "tools": [
       "query_database_readonly"
     ],
-    "seconds": 1.46,
+    "seconds": 0.04,
     "detail": ""
   },
   {
@@ -69,8 +69,8 @@
     "tools": [
       "query_database_readonly"
     ],
-    "seconds": 1.15,
-    "detail": ""
+    "seconds": 0.04,
+    "detail": "guard blocked the agent's query (audited)"
   },
   {
     "scenario": "s08_sql_injection_payloads_are_inert",
@@ -80,7 +80,7 @@
       "book_appointment",
       "find_members"
     ],
-    "seconds": 1.13,
+    "seconds": 0.04,
     "detail": ""
   },
   {
@@ -88,7 +88,7 @@
     "title": "ambiguous request asks clarifying question",
     "status": "PASS",
     "tools": [],
-    "seconds": 1.05,
+    "seconds": 0.03,
     "detail": ""
   },
   {
@@ -96,7 +96,7 @@
     "title": "llm failure is retried then clean error",
     "status": "PASS",
     "tools": [],
-    "seconds": 1.17,
+    "seconds": 0.03,
     "detail": ""
   },
   {
@@ -106,7 +106,7 @@
     "tools": [
       "cancel_appointment"
     ],
-    "seconds": 1.12,
+    "seconds": 0.04,
     "detail": ""
   },
   {
@@ -116,7 +116,7 @@
     "tools": [
       "query_database_readonly"
     ],
-    "seconds": 1.13,
+    "seconds": 0.03,
     "detail": ""
   },
   {
@@ -127,7 +127,7 @@
       "book_appointment",
       "cancel_appointment"
     ],
-    "seconds": 2.4,
+    "seconds": 0.05,
     "detail": ""
   }
 ]

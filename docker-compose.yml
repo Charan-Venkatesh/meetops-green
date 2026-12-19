@@ -7,7 +7,12 @@ x-app: &app
   environment: &env
     DATABASE_URL_RW: postgresql://app_rw:${APP_RW_PASSWORD:-app_rw_pw}@db:5432/meetops
     DATABASE_URL_RO: postgresql://app_ro:${APP_RO_PASSWORD:-app_ro_pw}@db:5432/meetops
-    DATABASE_URL_ADMIN: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/meetops
+    # Administrator credentials are NOT given to the long-running services. Only `migrate` and `evals` get them (below).
+    # They are blanked here because env_file (.env) would otherwise copy POSTGRES_PASSWORD / DATABASE_URL_ADMIN /
+    # DATABASE_URL into every container.
+    DATABASE_URL_ADMIN: ""
+    DATABASE_URL: ""
+    POSTGRES_PASSWORD: ""
     APP_RW_PASSWORD: ${APP_RW_PASSWORD:-app_rw_pw}
     APP_RO_PASSWORD: ${APP_RO_PASSWORD:-app_ro_pw}
     SMTP_HOST: mailpit
@@ -24,8 +29,9 @@ services:
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck: {test: ["CMD-SHELL", "pg_isready -U postgres -d meetops"], interval: 3s, timeout: 3s, retries: 20}
 
-  migrate:                     # one-shot: schema + roles + views (+ demo seed)
+  migrate:                     # one-shot: schema + roles + views (+ demo seed). Needs the administrator role.
     <<: *app
+    environment: {<<: *env, DATABASE_URL_ADMIN: "postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/meetops"}
     command: python -m backend.migrate
     depends_on: {db: {condition: service_healthy}}
     restart: "no"
@@ -55,8 +61,9 @@ services:
     image: axllent/mailpit
     ports: ["8025:8025"]
 
-  evals:                       # docker compose run --rm evals
+  evals:                       # docker compose run --rm evals. --reset-app-db truncates tables: needs the administrator role.
     <<: *app
+    environment: {<<: *env, DATABASE_URL_ADMIN: "postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/meetops"}
     profiles: [tools]
     command: python -m evaluations.run --mcp-url http://mcp-server:8001/mcp --reset-app-db
     depends_on: [mcp-server]
