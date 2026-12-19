@@ -10,7 +10,7 @@ MeetOps is an autonomous scheduling service with two interfaces over one service
 2. **Agent loop** - NVIDIA LLM tool calling with memory, voice input (browser mic -> transcribe -> agent).
 3. **UI** - single-page console (chat, calendar, people, audit) with voice.
 4. **Contacts and groups** - up to 20 contacts per person, bulk import ("Name, email" lines), named groups, one shared meeting or separate back-to-back meetings.
-5. **Google sign-in ("Continue with Gmail")** - identity, free/busy sync (`calendar.freebusy`) and permission to send invites from the organizer's own Gmail (`gmail.send`).
+5. **Google sign-in ("Continue with Gmail")** - the permissions are shown and approved first: identity, free/busy (`calendar.freebusy`) and creating/moving/deleting the meetings MeetOps books (`calendar.events`). Calendar only: no Gmail access.
 6. **Email** - three back ends: SMTP, Amazon SES, Resend. Invites are sent from the organizer's Gmail when connected, otherwise through the configured back end.
 7. **Tests** - 168 tests (REST, MCP, agent, groups, Google login), plus evaluation scripts in `evaluations/`.
 
@@ -30,11 +30,11 @@ MeetOps is an autonomous scheduling service with two interfaces over one service
 
 Why API Gateway and not CloudFront or a load balancer: CloudFront is blocked until the AWS project is verified, and a load balancer costs extra.
 
-**Google Cloud project:** OAuth client "MeetOps web", consent screen published to **Production**, Calendar API and Gmail API enabled, scopes `openid email profile calendar.freebusy gmail.send`.
+**Google Cloud project:** OAuth client "MeetOps web", consent screen published to **Production**, Calendar API and Gmail API enabled, scopes `openid email profile calendar.freebusy calendar.events` (add `calendar.events` under Data access if it is missing).
 
 ## 3. How a request flows
 
-Browser (Amplify) -> API Gateway -> ECS container (REST / MCP / agent) -> RDS. Invites go out through the outbox worker: Gmail API as the organizer, or SES if the organizer has not connected Gmail.
+Browser (Amplify) -> API Gateway -> ECS container (REST / MCP / agent) -> RDS. Booking, rescheduling and cancelling are mirrored by the outbox worker onto the organizer's own Google Calendar (one event per meeting; Google emails the guests). If the organizer has no Calendar permission (e.g. demo users), invites go out by email through SES/SMTP instead.
 
 ## 4. Balance and cost (checked 19 Dec 2026)
 
@@ -47,9 +47,9 @@ Browser (Amplify) -> API Gateway -> ECS container (REST / MCP / agent) -> RDS. I
 ## 5. Known limits
 
 - **SES is in sandbox** and AWS denied production access: SES only reaches verified addresses. Hence sending from the organizer's Gmail.
-- **Gmail send is a sensitive scope.** Users see Google's "unverified app" warning (Advanced -> Go to MeetOps) and the app is capped at 100 users until Google verifies it (needs a demo video).
-- Invites from a user who does not approve the send permission fall back to SES (verified recipients only).
-- Gmail sending limit is about 500 messages a day per account.
+- **`calendar.events` is a sensitive scope.** Users see Google's "unverified app" warning (Advanced -> Go to MeetOps) and the app is capped at 100 users until Google verifies it (needs a demo video).
+- Invites from a user who does not approve the Calendar permission fall back to SES (verified recipients only).
+- Google Calendar invitations are sent by Google (no Gmail sending quota is used).
 - The ECS public DNS changes on every restart; the API Gateway integration must be repointed (see section 7).
 - Demo users have `@example.com` addresses; invites to them can never be delivered.
 - Docker Compose was written but never run on the dev PC (no Docker there).

@@ -1,4 +1,4 @@
-"""Combined app for single-URL deployment (Railway/Render/Fly): REST + /mcp + /agent/* + console UI.
+"""Combined app for single-URL deployment (AWS ECS behind API Gateway): REST + /mcp + /agent/* + console UI.
 
 In docker-compose the same code runs as THREE separate containers (api, mcp-server, agent);
 here they are mounted together because most PaaS hosts expose one port per service."""

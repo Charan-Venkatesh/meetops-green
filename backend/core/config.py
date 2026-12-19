@@ -24,7 +24,7 @@ _load_dotenv()
 
 
 def _role_url(role_env: str, user: str, pw_env: str, pw_default: str, default: str) -> str:
-    """Explicit DATABASE_URL_RW/RO wins. Otherwise, on PaaS hosts that give ONE admin URL (Render's DATABASE_URL),
+    """Explicit DATABASE_URL_RW/RO wins. Otherwise, on PaaS hosts that give ONE admin URL (DATABASE_URL),
     derive the least-privilege role URL: same host/db, user app_rw|app_ro, password from APP_RW|RO_PASSWORD."""
     if os.getenv(role_env):
         return os.environ[role_env]

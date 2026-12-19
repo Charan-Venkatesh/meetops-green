@@ -137,6 +137,8 @@ class OutboxWorker:
         self.db, self.s = db, settings or get_settings()
         self._task: asyncio.Task | None = None
         self.google = GoogleConnector(db, self.s)
+        from .google_login import GoogleLogin
+        self.login = GoogleLogin(db, self.s)
 
     async def _send(self, msg: EmailMessage) -> None:
         if self.s.email_backend == "resend":           # Resend HTTPS API: any recipient once the sending domain is verified
@@ -174,6 +176,24 @@ class OutboxWorker:
             FromEmailAddress=self.s.sender_email, Destination={"ToAddresses": [msg["To"]]},
             Content={"Raw": {"Data": msg.as_bytes()}})
 
+    async def _via_calendar(self, c, r, m) -> bool:
+        """True if this outbox row was handled by Google Calendar (event created/moved/deleted with sendUpdates=all, so
+        Google emails the guests). The meeting row is locked so concurrent workers never double-create the event."""
+        if not await self.login.can_write_events(m["organizer_id"]):
+            return False
+        m = await c.fetchrow("SELECT m.*, u.name AS organizer_name FROM meetings m JOIN users u ON u.id=m.organizer_id "
+                             "WHERE m.id=$1 FOR UPDATE OF m", r["meeting_id"])
+        if r["ics_sequence"] <= m["gcal_synced_version"]:
+            return True
+        emails = [x["email"] for x in await c.fetch(
+            "SELECT u.email FROM meeting_members mm JOIN users u ON u.id=mm.user_id "
+            "WHERE mm.meeting_id=$1 AND mm.role <> 'organizer' ORDER BY u.email", r["meeting_id"])]
+        ev = await self.login.sync_event(m["organizer_id"], dict(m), emails)
+        await c.execute("UPDATE meetings SET gcal_event_id=$2, gcal_synced_version=$3 WHERE id=$1",
+                        r["meeting_id"], ev, m["version"])
+        log.info("outbox %s synced to Google Calendar of user %s (event %s)", r["id"], m["organizer_id"], ev)
+        return True
+
     async def process_once(self, batch: int = 10) -> int:
         n = 0
         async with self.db.rw.acquire() as c, c.transaction():
@@ -185,6 +205,11 @@ class OutboxWorker:
                     "SELECT m.*, u.name AS organizer_name FROM meetings m JOIN users u ON u.id=m.organizer_id "
                     "WHERE m.id=$1", r["meeting_id"])
                 try:
+                    if await self._via_calendar(c, r, m):      # Google Calendar sent (or already sent) this invitation
+                        await c.execute("UPDATE notification_outbox SET status='sent', sent_at=now(), attempts=attempts+1, "
+                                        "last_error=NULL WHERE id=$1", r["id"])
+                        n += 1
+                        continue
                     rcpt = await c.fetchrow("SELECT name, timezone FROM users WHERE lower(email)=lower($1)",
                                             r["recipient_email"])
                     names = [x["name"] for x in await c.fetch(
