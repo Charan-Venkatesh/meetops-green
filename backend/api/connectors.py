@@ -123,6 +123,7 @@ def build_auth_router(db: Database) -> APIRouter:
     async def me(who: P):
         return {"name": who.name, "email": who.email, "timezone": who.timezone,
                 "calendar_connected": await login.calendar_connected(who.user_id),
+                "calendar_events": await login.can_write_events(who.user_id),
                 "google_account": bool(await db.rw.fetchval("SELECT self_registered FROM users WHERE id=$1", who.user_id))}
 
     @r.post("/me/timezone")

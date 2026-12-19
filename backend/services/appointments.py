@@ -312,6 +312,8 @@ class AppointmentService:
                     await c.execute("INSERT INTO meeting_members(meeting_id,user_id,role) VALUES($1,$2,'attendee')",
                                     meeting_id, u["id"])
                 await self._insert_slots(c, new_ids, meeting_id, start, end)
+                if users:       # bump the version so the Google Calendar event (and iCalendar SEQUENCE) picks up the new guests
+                    m = await c.fetchrow("UPDATE meetings SET version=version+1, updated_at=now() WHERE id=$1 RETURNING *", meeting_id)
                 await self._enqueue(c, meeting_id, [u["email"] for u in users], "invite", m["version"])
                 return self._view(m, await self._members(c, meeting_id), actor.timezone,
                                   added=[u["email"] for u in users],

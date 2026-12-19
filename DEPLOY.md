@@ -1,18 +1,18 @@
-# Render quick path (uses render.yaml)
-1. Push this repo to GitHub (never commit `.env`).
-2. Render dashboard -> **New -> Blueprint** -> select the repo. It creates the web service + PostgreSQL 16 from `render.yaml`.
-3. Fill the prompted values: `NVIDIA_API_KEY`, and `PUBLIC_BASE_URL` = `https://<service-name>.onrender.com`.
-   Optional: `GOOGLE_CLIENT_ID/SECRET` (Gmail connector; add `<PUBLIC_BASE_URL>/connectors/google/callback` as an authorized redirect URI in Google Cloud) and SMTP vars.
-4. Deploy. The start command runs `python -m backend.migrate` first (idempotent), then the app. Watch the logs for `applied: [...]`.
-5. Smoke-test with section 4 below. Free web services sleep after 15 minutes idle; free Postgres expires after 30 days.
-6. If migrate fails with "permission denied to create role", Render's DB user cannot create roles: create `app_rw`/`app_ro` yourself from the Render shell or use another host.
-7. Demo users have public tokens (`SEED_DEMO=true`), and anyone holding one can drive the agent and spend your NVIDIA quota. Set `SEED_DEMO=false` after the review.
+# Deployment: AWS only (Amplify front end + API Gateway + ECS Fargate + RDS)
+MeetOps is hosted on AWS (region ap-southeast-2). Render is no longer used. Everything about the live stack, how to
+redeploy after a code change, costs and cleanup is in `docs/DEPLOYMENT_AND_STATUS.md` and `docs/AWS_DEPLOYMENT.md`.
+
+- Public site: https://meetops-console.amplify.app  (static front end in `deploy/amplify-site/`)
+- API: API Gateway -> ECS Fargate task (`deploy/aws-start.sh` migrates, then runs `python -m backend.main`) -> RDS PostgreSQL 16
+- Google sign-in redirect URI to register in Google Cloud: `<API base URL>/auth/google/callback`
+- Scopes requested (Calendar only): `openid email profile calendar.freebusy calendar.events`
+- Demo users have public tokens (`SEED_DEMO=true`). Set `SEED_DEMO=false` once the review is over.
 
 ---
 # Public deployment checklist (Deliverable 4)
 
 Goal: one public HTTPS URL serving REST (`/docs`), MCP (`/mcp`) and the agent (`/agent/chat`), as in `backend/main.py`.
-Works on Railway, Render or Fly.io (anything that runs a Dockerfile and offers managed Postgres).
+The production stack is AWS (above). The checklist below is generic for any host that runs a Dockerfile with managed Postgres.
 
 ## 0. Before you deploy (local, 10 min)
 - [ ] `docker compose up --build` runs clean; open http://localhost:8000/docs, http://localhost:8002, http://localhost:8025.
@@ -24,7 +24,7 @@ Works on Railway, Render or Fly.io (anything that runs a Dockerfile and offers m
 - [ ] New project from the GitHub repo; builder = Dockerfile (default `CMD` is `python -m backend.main`).
 - [ ] Add a PostgreSQL 16 database.
 - [ ] Note: `migrate.py` creates the `app_rw` and `app_ro` roles, so it needs a superuser-capable URL.
-      If your host's Postgres user cannot `CREATE ROLE`, use a host that allows it (Render/Railway/Fly Postgres do) or run migrate from your machine against the public DB URL.
+      If your host's Postgres user cannot `CREATE ROLE`, use a host that allows it (RDS does: use the master user) or run migrate from your machine against the public DB URL.
 
 ## 2. Environment variables
 | Variable | Value |

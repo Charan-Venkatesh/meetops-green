@@ -2,7 +2,8 @@
 
 * The login proves the person owns the Google address (Google returns email_verified), so no separate
   "verify your email" step is needed; a welcome email is still sent to that address.
-* Scopes are minimal: openid email profile + calendar.freebusy (busy/free times only, never event details).
+* Scopes are Calendar-only: openid email profile + calendar.freebusy (busy/free times, never event details) and
+  calendar.events (create / move / delete the meetings MeetOps books; Google then sends the invitations). No Gmail access.
 * The Google refresh token is stored encrypted (same Fernet scheme as the Gmail connector).
 * The session is an ordinary MeetOps bearer token (only its SHA-256 hash is stored), so REST, MCP and the agent
   all treat a Google user exactly like a demo user."""
@@ -25,8 +26,10 @@ from .gmail import AUTH_URL, TOKEN_URL, ConnectorError, GoogleConnector
 
 log = logging.getLogger("meetops.login")
 
-GMAIL_SEND = "https://www.googleapis.com/auth/gmail.send"
-LOGIN_SCOPES = f"openid email profile https://www.googleapis.com/auth/calendar.freebusy {GMAIL_SEND}"
+GMAIL_SEND = "https://www.googleapis.com/auth/gmail.send"       # legacy: only honoured for people who already granted it
+CAL_EVENTS = "https://www.googleapis.com/auth/calendar.events"
+LOGIN_SCOPES = f"openid email profile https://www.googleapis.com/auth/calendar.freebusy {CAL_EVENTS}"
+EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 FREEBUSY_URL = "https://www.googleapis.com/calendar/v3/freeBusy"
 SESSION_SCOPES = ["appointments:read", "appointments:write", "agent:use", "reports:read"]
 MAX_SESSIONS = 5
@@ -168,6 +171,51 @@ class GoogleLogin(GoogleConnector):
             except (httpx.HTTPError, ValueError, KeyError, DomainError) as e:
                 log.warning("freebusy failed for user %s: %s", uid, e)
         return out
+
+    # ---- calendar events (booking, rescheduling, cancelling on the organiser's own calendar) ------------------
+    async def can_write_events(self, user_id: int) -> bool:
+        if not self.configured:
+            return False
+        sc = await self.db.rw.fetchval("SELECT scopes FROM user_connectors WHERE user_id=$1 AND provider='google_login'", user_id)
+        return bool(sc) and CAL_EVENTS in sc
+
+    @staticmethod
+    def _event_body(m: dict, emails: list[str]) -> dict:
+        utc = lambda d: d.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+        return {"summary": m["title"],
+                "description": f"Join: {m['join_url']}\n\nBooked with MeetOps.",
+                "location": m["join_url"],
+                "start": {"dateTime": utc(m["start_at"]), "timeZone": "UTC"},
+                "end": {"dateTime": utc(m["end_at"]), "timeZone": "UTC"},
+                "attendees": [{"email": e} for e in emails],
+                "guestsCanModify": False, "guestsCanInviteOthers": False}
+
+    async def sync_event(self, user_id: int, m: dict, emails: list[str]) -> str | None:
+        """Push the CURRENT state of the meeting to the organiser's calendar. Returns the event id (None if cancelled
+        and nothing existed). Raises ConnectorError on failure so the outbox retries."""
+        token = await self._calendar_token(user_id)
+        if not token:
+            raise ConnectorError("Google Calendar access is not available for the organiser")
+        h_ = {"Authorization": f"Bearer {token}"}
+        ev, params = m.get("gcal_event_id"), {"sendUpdates": "all"}
+        async with self._client() as h:
+            if m["status"] == "cancelled":
+                if not ev:
+                    return None
+                r = await h.delete(f"{EVENTS_URL}/{ev}", headers=h_, params=params)
+                if r.status_code not in (200, 204, 404, 410):
+                    raise ConnectorError(f"Google Calendar refused the cancellation ({r.status_code})")
+                return ev
+            body = self._event_body(m, emails)
+            r = await (h.patch(f"{EVENTS_URL}/{ev}", headers=h_, params=params, json=body) if ev
+                       else h.post(EVENTS_URL, headers=h_, params=params, json=body))
+            if ev and r.status_code in (404, 410):          # event was deleted by the organiser in Google: recreate it
+                r = await h.post(EVENTS_URL, headers=h_, params=params, json=body)
+            if r.status_code == 401:
+                _busy_token.pop(user_id, None)
+            if r.status_code not in (200, 201):
+                raise ConnectorError(f"Google Calendar refused the event ({r.status_code})")
+            return r.json()["id"]
 
     async def calendar_connected(self, user_id: int) -> bool:
         return bool(await self.db.rw.fetchval(

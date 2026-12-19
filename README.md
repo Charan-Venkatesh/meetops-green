@@ -107,7 +107,7 @@ API Gateway, Amplify) and redeploys on every push to `main` once CI passes. See 
 ## Deploying publicly (single URL)
 
 `python -m backend.main` serves REST, `/mcp`, `/agent/*` and the console from one process (the default `CMD`).
-On Railway/Render/Fly: deploy the Dockerfile, add a Postgres plugin, set `DATABASE_URL_ADMIN`, `DATABASE_URL_RW`,
+On AWS (see `DEPLOY.md`) or any Docker host: deploy the Dockerfile, add a Postgres plugin, set `DATABASE_URL_ADMIN`, `DATABASE_URL_RW`,
 `DATABASE_URL_RO` (roles created by `python -m backend.migrate`, run it as a release command), `NVIDIA_API_KEY`,
 SMTP vars, and `MCP_URL=https://<your-host>/mcp`. Keep `SEED_DEMO=true` only for the reviewer demo, with its tokens documented.
 Verify MCP with Inspector against the public URL before submitting.

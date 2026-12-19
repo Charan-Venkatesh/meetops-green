@@ -77,7 +77,7 @@ Revision: branch `render-deploy`, commit `4e70aae` plus the uncommitted `tests/t
 | G5.4 | UNVERIFIED | Empty, success and server-error states were seen; conflict and permission-denied states were not checked in the UI. |
 | G5.5 | UNVERIFIED | No automated accessibility scan or keyboard pass was run. |
 | G5.6 | UNVERIFIED | Voice code is on `render-deploy`; no browser test. Text input remains available. |
-| G5.7 | PARTIAL | `render.yaml` now sets `SEED_DEMO=false`. A visible "demo mode" label in the UI was not verified. |
+| G5.7 | PARTIAL | the former Render blueprint (removed; hosting is now AWS only) now sets `SEED_DEMO=false`. A visible "demo mode" label in the UI was not verified. |
 
 ## Gate 6 - email (P1)
 | ID | Status | Evidence |
@@ -92,7 +92,7 @@ Revision: branch `render-deploy`, commit `4e70aae` plus the uncommitted `tests/t
 | ID | Status | Evidence |
 |---|---|---|
 | G7.1-G7.4 | **BLOCKED** | Docker is not installed in this environment. Owner action: run `docker compose up --build` on a machine with Docker and record the output. |
-| G7.5 | PASS (config) | `render.yaml` has `SEED_DEMO=false`, generated passwords, and a documented role setup in `DEPLOY.md`. Not exercised on a live deploy. |
+| G7.5 | PASS (config) | the former Render blueprint (removed; hosting is now AWS only) has `SEED_DEMO=false`, generated passwords, and a documented role setup in `DEPLOY.md`. Not exercised on a live deploy. |
 | G7.6 | UNVERIFIED | No fresh-machine walkthrough. |
 
 ## Gate 8 - quality and release (P0)
