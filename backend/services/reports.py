@@ -10,10 +10,12 @@ from .common import jsonable
 
 
 class ReportService:
+    """Read-only analytics: runs guarded SELECT statements on the read-only connection."""
     def __init__(self, db: Database, settings: Settings | None = None):
         self.db, self.s = db, settings or get_settings()
 
     async def _audit(self, uid, decision, detail):
+        """Best-effort audit row for a SQL attempt (allowed, blocked or error)."""
         try:
             await self.db.rw.execute(
                 "INSERT INTO audit_log(actor_user_id, action, decision, detail) VALUES($1,'sql.query',$2,$3)",
@@ -22,6 +24,7 @@ class ReportService:
             pass
 
     async def query_readonly(self, actor: Principal, sql: str) -> dict:
+        """Validate the SQL with the AST guard, run it as app_ro in a read-only transaction, and audit the outcome."""
         actor.require("reports:read")
         try:
             safe_sql = validate_readonly_sql(sql, self.s.ro_max_rows)

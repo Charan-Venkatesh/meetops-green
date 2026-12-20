@@ -20,6 +20,7 @@ class LLMUnavailable(Exception):
 
 @dataclass
 class ToolCall:
+    """One tool call requested by the model; arguments is None when the model produced invalid JSON."""
     id: str
     name: str
     arguments: dict | None            # None => the model produced unparsable JSON
@@ -28,12 +29,14 @@ class ToolCall:
 
 @dataclass
 class LLMResponse:
+    """A model reply: text, requested tool calls and token usage."""
     content: str | None = None
     tool_calls: list[ToolCall] = field(default_factory=list)
     usage: dict = field(default_factory=dict)
 
 
 class LLMProvider(Protocol):
+    """What the agent needs from a model; implemented by NvidiaLLM and MockLLM."""
     model: str
     async def chat(self, messages: list[dict], tools: list[dict]) -> LLMResponse: ...
 
@@ -49,6 +52,7 @@ class NvidiaLLM:
         self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(45, connect=10))
 
     async def chat(self, messages: list[dict], tools: list[dict]) -> LLMResponse:
+        """Call the chat-completions endpoint, retrying transient failures with backoff; raises LLMUnavailable when it gives up."""
         if not self.s.nvidia_api_key:
             raise LLMUnavailable("NVIDIA_API_KEY is not configured")
         payload = {"model": self.model, "messages": messages, "temperature": 0.1, "max_tokens": 1024}
@@ -74,6 +78,7 @@ class NvidiaLLM:
 
     @staticmethod
     def _parse(data: dict) -> LLMResponse:
+        """Convert a raw API response to an LLMResponse."""
         try:
             msg = data["choices"][0]["message"]
         except (KeyError, IndexError, TypeError) as e:
@@ -106,6 +111,7 @@ class MockLLM:
         self.calls: list[list[dict]] = []
 
     async def chat(self, messages: list[dict], tools: list[dict]) -> LLMResponse:
+        """Return the next scripted reply (deterministic evaluations and tests)."""
         self.calls.append(messages)
         if not self.script:
             return LLMResponse(content="(mock script exhausted)")
@@ -125,8 +131,10 @@ def call(name: str, **args) -> ToolCall:
 
 
 def say(text: str) -> LLMResponse:
+    """Scripted reply with plain text."""
     return LLMResponse(content=text)
 
 
 def use(*calls: ToolCall, text: str | None = None) -> LLMResponse:
+    """Scripted reply that calls tools."""
     return LLMResponse(content=text, tool_calls=list(calls))

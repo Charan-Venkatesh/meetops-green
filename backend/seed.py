@@ -18,10 +18,12 @@ SCOPES = ["appointments:read", "appointments:write", "reports:read", "agent:use"
 
 
 def hash_token(token: str) -> str:
+    """SHA-256 hex digest of a bearer token; only hashes are ever stored."""
     return hashlib.sha256(token.encode()).hexdigest()
 
 
 async def seed(admin_url: str | None = None) -> None:
+    """Insert the demo organisation (four users with bearer tokens) when SEED_DEMO is enabled."""
     conn = await asyncpg.connect(admin_url or get_settings().database_url_admin)
     try:
         for name, email, tz, token in USERS:

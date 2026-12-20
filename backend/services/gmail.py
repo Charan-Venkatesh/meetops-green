@@ -32,15 +32,18 @@ _token_cache: dict[int, tuple[str, float]] = {}      # user_id -> (access_token,
 
 
 class ConnectorError(DomainError):
+    """A Google call failed (HTTP 502)."""
     http_status = 502
     code = "connector_error"
 
 
 def _b64(b: bytes) -> str:
+    """URL-safe base64 without padding."""
     return base64.urlsafe_b64encode(b).decode().rstrip("=")
 
 
 class _Borrowed:
+    """Async context manager that lends an already-open HTTP client without closing it."""
     def __init__(self, c: httpx.AsyncClient):
         self.c = c
 
@@ -52,6 +55,7 @@ class _Borrowed:
 
 
 class GoogleConnector:
+    """Per-user Google OAuth connection: signed state, encrypted refresh tokens and access-token refresh."""
     def __init__(self, db: Database, settings: Settings | None = None, http: httpx.AsyncClient | None = None):
         self.db, self.s = db, settings or get_settings()
         self._http = http
@@ -59,13 +63,16 @@ class GoogleConnector:
     # ---- configuration -------------------------------------------------
     @property
     def configured(self) -> bool:
+        """True when the Google client id, secret and encryption key are all set."""
         return bool(self.s.google_client_id and self.s.google_client_secret and self.s.connector_secret_key)
 
     @property
     def redirect_uri(self) -> str:
+        """The OAuth redirect URI registered with Google for this connector."""
         return f"{self.s.public_base_url}/connectors/google/callback"
 
     def _fernet(self) -> Fernet:
+        """Fernet cipher derived from the connector secret, used to encrypt refresh tokens at rest."""
         # any long random secret works: the Fernet key is derived from it
         return Fernet(base64.urlsafe_b64encode(hashlib.sha256(self.s.connector_secret_key.encode()).digest()))
 
@@ -76,15 +83,18 @@ class GoogleConnector:
         return httpx.AsyncClient(timeout=15)
 
     def _state_key(self) -> bytes:
+        """HMAC key for OAuth state, derived separately from the encryption key."""
         return hashlib.sha256(b"meetops-oauth-state:" + self.s.connector_secret_key.encode()).digest()   # separate from the Fernet key
 
     # ---- signed OAuth state -------------------------------------------
     def sign_state(self, user_id: int) -> str:
+        """Create a tamper-proof, expiring OAuth state value for a user."""
         body = f"{user_id}.{int(time.time()) + STATE_TTL_S}.{secrets.token_urlsafe(8)}"
         sig = hmac.new(self._state_key(), body.encode(), hashlib.sha256).hexdigest()[:32]
         return f"{body}.{sig}"
 
     def verify_state(self, state: str) -> int:
+        """Check an OAuth state's signature and expiry and return its user id."""
         try:
             uid, exp, nonce, sig = state.split(".")
             want = hmac.new(self._state_key(), f"{uid}.{exp}.{nonce}".encode(),
@@ -96,6 +106,7 @@ class GoogleConnector:
             raise AuthError("invalid or expired sign-in state; start the connection again")
 
     def auth_url(self, user_id: int, login_hint: str | None = None) -> str:
+        """Google consent-screen URL for this user."""
         if not self.configured:
             raise ValidationError("Gmail connector is not configured on the server "
                                   "(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, CONNECTOR_SECRET_KEY)")
@@ -108,6 +119,7 @@ class GoogleConnector:
 
     # ---- OAuth callback -------------------------------------------------
     async def handle_callback(self, code: str, state: str) -> dict:
+        """Exchange the authorization code for tokens and store the encrypted refresh token."""
         user_id = self.verify_state(state)
         async with self._client() as h:
             r = await h.post(TOKEN_URL, data={
@@ -139,6 +151,7 @@ class GoogleConnector:
 
     # ---- status / disconnect ------------------------------------------
     async def status(self, user_id: int) -> dict:
+        """Whether Google is configured and connected for this user, and the linked account."""
         row = await self.db.rw.fetchrow(
             "SELECT account_email, created_at FROM user_connectors WHERE user_id=$1 AND provider='google'", user_id)
         return {"configured": self.configured, "connected": row is not None,
@@ -146,10 +159,12 @@ class GoogleConnector:
                 "connected_at": row["created_at"].isoformat() if row else None}
 
     async def has(self, user_id: int) -> bool:
+        """True if the user has a stored Google connection."""
         return self.configured and bool(await self.db.rw.fetchval(
             "SELECT 1 FROM user_connectors WHERE user_id=$1 AND provider='google'", user_id))
 
     async def disconnect(self, user_id: int) -> bool:
+        """Delete the stored connection and cached token; returns whether one existed."""
         row = await self.db.rw.fetchrow(
             "DELETE FROM user_connectors WHERE user_id=$1 AND provider='google' RETURNING refresh_token_enc", user_id)
         _token_cache.pop(user_id, None)
@@ -166,6 +181,7 @@ class GoogleConnector:
 
     # ---- sending ---------------------------------------------------------
     async def _access_token(self, user_id: int) -> tuple[str, str]:
+        """Return a valid access token and account e-mail, refreshing from the stored refresh token when needed."""
         row = await self.db.rw.fetchrow(
             "SELECT account_email, refresh_token_enc FROM user_connectors WHERE user_id=$1 AND provider='google'", user_id)
         if not row:

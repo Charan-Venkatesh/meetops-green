@@ -25,6 +25,7 @@ def to_utc(value: dt.datetime | str, tz_name: str) -> dt.datetime:
 
 
 def local_iso(value: dt.datetime, tz_name: str) -> str:
+    """Format an instant in the given IANA time zone, to the minute."""
     return value.astimezone(ZoneInfo(tz_name)).isoformat(timespec="minutes")
 
 
@@ -42,6 +43,7 @@ def jsonable(obj: Any) -> Any:
 
 
 def redact(data: Any) -> Any:
+    """Copy of the data with secret-looking keys replaced by '***' (used before logging or auditing)."""
     if isinstance(data, dict):
         return {k: ("***" if k.lower() in REDACT_KEYS else redact(v)) for k, v in data.items()}
     if isinstance(data, list):
@@ -52,10 +54,12 @@ def redact(data: Any) -> Any:
 def audited(action: str):
     """Writes an audit_log row for every call: allowed (with result id) or denied/error."""
     def deco(fn):
+        """Wrap a service method so each call is written to audit_log."""
         sig = inspect.signature(fn)
 
         @functools.wraps(fn)
         async def wrapper(self, actor, *args, **kwargs):
+            """Run the method, then record allowed, denied, blocked or error in audit_log with redacted arguments."""
             bound = sig.bind(self, actor, *args, **kwargs)
             bound.apply_defaults()
             detail = redact({k: jsonable(v) for k, v in bound.arguments.items() if k not in ("self", "actor")})

@@ -37,8 +37,10 @@ _busy_token: dict[int, tuple[str, float]] = {}
 
 
 class GoogleLogin(GoogleConnector):
+    """Google sign-in and Calendar integration: logs users in, then reads free/busy and writes their events."""
     @property
     def redirect_uri(self) -> str:
+        """The sign-in redirect URI registered with Google."""
         return f"{self.s.public_base_url}/auth/google/callback"
 
     def login_url(self) -> tuple[str, str]:
@@ -52,6 +54,7 @@ class GoogleLogin(GoogleConnector):
         return f"{AUTH_URL}?{urllib.parse.urlencode(q)}", state.split(".")[2]
 
     async def complete(self, code: str, state: str) -> dict:
+        """Finish sign-in: verify state, exchange the code, create or update the user and return a session token."""
         self.verify_state(state)
         async with self._client() as h:
             r = await h.post(TOKEN_URL, data={
@@ -125,6 +128,7 @@ class GoogleLogin(GoogleConnector):
 
     # ---- free / busy ---------------------------------------------------------------------------------------
     async def _calendar_token(self, user_id: int) -> str | None:
+        """Cached Calendar access token for a user, or None if no Calendar access was granted."""
         cached = _busy_token.get(user_id)
         if cached and cached[1] > time.time() + 60:
             return cached[0]
@@ -174,6 +178,7 @@ class GoogleLogin(GoogleConnector):
 
     # ---- calendar events (booking, rescheduling, cancelling on the organiser's own calendar) ------------------
     async def can_write_events(self, user_id: int) -> bool:
+        """True when the user granted permission to create calendar events."""
         if not self.configured:
             return False
         sc = await self.db.rw.fetchval("SELECT scopes FROM user_connectors WHERE user_id=$1 AND provider='google_login'", user_id)
@@ -181,6 +186,7 @@ class GoogleLogin(GoogleConnector):
 
     @staticmethod
     def _event_body(m: dict, emails: list[str]) -> dict:
+        """Build the Google Calendar event payload for a meeting."""
         utc = lambda d: d.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")
         return {"summary": m["title"],
                 "description": f"Join: {m['join_url']}\n\nBooked with MeetOps.",
@@ -218,10 +224,12 @@ class GoogleLogin(GoogleConnector):
             return r.json()["id"]
 
     async def calendar_connected(self, user_id: int) -> bool:
+        """True if the user signed in with Google and granted Calendar access."""
         return bool(await self.db.rw.fetchval(
             "SELECT 1 FROM user_connectors WHERE user_id=$1 AND provider='google_login'", user_id))
 
     async def disconnect_calendar(self, user_id: int) -> bool:
+        """Forget the user's Google Calendar connection and cached token."""
         row = await self.db.rw.fetchrow(
             "DELETE FROM user_connectors WHERE user_id=$1 AND provider='google_login' RETURNING refresh_token_enc", user_id)
         _busy_token.pop(user_id, None)

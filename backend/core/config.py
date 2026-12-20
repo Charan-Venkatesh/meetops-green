@@ -39,11 +39,13 @@ def _role_url(role_env: str, user: str, pw_env: str, pw_default: str, default: s
 
 
 def _int(name: str, default: int) -> int:
+    """Read an integer environment variable with a default."""
     return int(os.getenv(name, default))
 
 
 @dataclass(frozen=True)
 class Settings:
+    """All runtime configuration, read once from environment variables (immutable)."""
     # --- database: two separate roles (least privilege) ---
     database_url_rw: str = field(default_factory=lambda: _role_url(
         "DATABASE_URL_RW", "app_rw", "APP_RW_PASSWORD", "app_rw_pw", "postgresql://app_rw:app_rw_pw@localhost:5432/meetops"))
@@ -93,4 +95,5 @@ class Settings:
 
 
 def get_settings() -> Settings:
+    """Return a fresh Settings snapshot of the current environment."""
     return Settings()

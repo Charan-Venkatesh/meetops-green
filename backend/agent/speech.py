@@ -18,16 +18,19 @@ _hits: dict[int, deque] = defaultdict(deque)
 
 
 class SpeechUnavailable(DomainError):
+    """Speech-to-text is not configured or the upstream call failed (HTTP 503)."""
     code = "speech_unavailable"
     http_status = 503
 
 
 class RateLimited(DomainError):
+    """Too many transcriptions in a minute (HTTP 429)."""
     code = "rate_limited"
     http_status = 429
 
 
 def _check_rate(user_id: int) -> None:
+    """Sliding one-minute limit per user."""
     now, q = time.time(), _hits[user_id]
     while q and now - q[0] > 60:
         q.popleft()
@@ -37,12 +40,14 @@ def _check_rate(user_id: int) -> None:
 
 
 def _clean(text: str) -> str:
+    """Strip reasoning tags and quotes from the model's transcript and cap its length."""
     text = re.sub(r"</?think>", "", text or "").strip().strip('"').strip()
     return text[:500]
 
 
 async def transcribe(wav: bytes, user_id: int, settings: Settings, hint_names: list[str] | None = None,
                      client: httpx.AsyncClient | None = None) -> str:
+    """Transcribe a WAV clip with the NVIDIA speech model; contact first names are passed as spelling hints."""
     if not settings.nvidia_api_key:
         raise SpeechUnavailable("NVIDIA_API_KEY is not configured")
     if len(wav) < 1000 or wav[:4] != b"RIFF":

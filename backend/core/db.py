@@ -12,6 +12,7 @@ log = logging.getLogger("meetops.db")
 
 
 async def _init_conn(conn: asyncpg.Connection) -> None:
+    """Per-connection setup: encode and decode json/jsonb as Python objects."""
     # jsonb <-> python objects
     await conn.set_type_codec("jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
     await conn.set_type_codec("json", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
@@ -26,6 +27,7 @@ class Database:
         self.ro: asyncpg.Pool | None = None
 
     async def start(self) -> "Database":
+        """Open the read-write and read-only connection pools (idempotent)."""
         if self.rw is None:
             self.rw = await asyncpg.create_pool(
                 self.s.database_url_rw, min_size=1, max_size=self.s.rw_pool_max,
@@ -37,12 +39,14 @@ class Database:
         return self
 
     async def stop(self) -> None:
+        """Close both connection pools."""
         for pool in (self.rw, self.ro):
             if pool is not None:
                 await pool.close()
         self.rw = self.ro = None
 
     async def healthy(self) -> bool:
+        """True when the database answers SELECT 1 within three seconds."""
         try:
             async with self.rw.acquire(timeout=3) as c:
                 return await c.fetchval("SELECT 1") == 1

@@ -100,6 +100,8 @@ agent memory across a runtime restart, step caps/deadlines, prompt-injection and
 | REST docs | https://j1dois3q5m.execute-api.ap-southeast-2.amazonaws.com/docs |
 | MCP endpoint (streamable HTTP, `Authorization: Bearer <token>`) | https://j1dois3q5m.execute-api.ap-southeast-2.amazonaws.com/mcp |
 
+**Performance:** measured latency, concurrency and memory results and their limits are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) (`python -m evaluations.perf_check`).
+
 **Documentation:** the complete book ([docs/MeetOps_Complete_Book.pdf](docs/MeetOps_Complete_Book.pdf), 62 pages: usage with screenshots, architecture, function reference, deployment, runbook, tests) and the short [submission summary](docs/SUBMISSION.md).
 
 Demo tokens: `demo-alice-token`, `demo-rahul-token`, `demo-priya-token`, `demo-sam-token`. It runs on AWS (ECS Fargate, RDS,

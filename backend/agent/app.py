@@ -25,6 +25,7 @@ STATIC = pathlib.Path(__file__).resolve().parent.parent / "static"
 
 
 class VoiceLogIn(BaseModel):
+    """Request body for the voice debug log."""
     events: list[dict] = Field(default_factory=list, max_length=80)
     ua: str = ""
 
@@ -37,6 +38,7 @@ _BG: set = set()          # strong refs so background runs are not garbage-colle
 
 
 class ChatIn(BaseModel):
+    """Request body for a chat message; background=true returns 202 immediately and the client polls the run."""
     message: str = Field(min_length=1, max_length=2000)
     conversation_id: str | None = None
     background: bool = False           # return at once (202) and let the client poll /agent/runs/{id}: slow bookings outlast the API gateway's 30 s limit
@@ -44,10 +46,12 @@ class ChatIn(BaseModel):
 
 
 def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
+    """Routes for the agent: chat, runs, sessions, transcription and the voice log."""
     executor = AgentExecutor(db, llm)
     r = APIRouter()
 
     async def creds(authorization: Annotated[str | None, Header()] = None):
+        """Dependency that authenticates the caller and checks the agent:use scope."""
         token = extract_bearer(authorization)
         who = await authenticate(db, token)
         who.require("agent:use")
@@ -56,6 +60,7 @@ def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
 
     @r.post("/agent/chat")
     async def chat(body: ChatIn, c: C):
+        """Run the agent on a message. Synchronous by default; with background=true the run is saved first and 202 is returned."""
         who, token = c
         rid = None
         if body.run_id:
@@ -71,6 +76,7 @@ def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
         cid, state, rid = await executor.start_run(who, body.message, body.conversation_id, rid)
 
         async def work():
+            """Background task: execute the run and, if it crashes, mark it interrupted from its recorded steps."""
             try:
                 await executor.execute(who, token, body.message, cid, state, rid, t0)
             except Exception:
@@ -98,6 +104,7 @@ def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
 
     @r.post("/agent/voicelog")
     async def voicelog_post(body: VoiceLogIn, c: C):
+        """Store voice-assistant debug events for the caller (bounded in memory)."""
         if c[0].user_id not in _VOICE_LOG and len(_VOICE_LOG) >= 100:
             _VOICE_LOG.pop(next(iter(_VOICE_LOG)))          # bounded: evict the oldest user
         log = _VOICE_LOG.setdefault(c[0].user_id, [])
@@ -109,10 +116,12 @@ def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
 
     @r.get("/agent/voicelog")
     async def voicelog_get(c: C):
+        """Return the caller's recent voice debug events."""
         return {"events": _VOICE_LOG.get(c[0].user_id, [])[-200:]}
 
     @r.get("/agent/sessions")
     async def sessions(c: C):
+        """List the caller's conversations, newest first."""
         rows = await db.rw.fetch(
             "SELECT c.id, c.created_at, c.updated_at, (SELECT content FROM messages m WHERE m.conversation_id=c.id "
             "ORDER BY id LIMIT 1) AS first_message FROM conversations c WHERE c.user_id=$1 ORDER BY c.updated_at DESC LIMIT 50",
@@ -122,6 +131,7 @@ def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
 
     @r.get("/agent/sessions/{cid}")
     async def session(cid: str, c: C):
+        """Return one conversation with its messages."""
         who, _ = c
         try:
             u = uuid.UUID(cid)
@@ -136,6 +146,7 @@ def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
 
     @r.get("/agent/runs")
     async def runs(c: C, limit: int = 30):
+        """List the caller's recent agent runs."""
         rows = await db.rw.fetch(
             "SELECT id, user_message, status, steps_used, latency_ms, model, created_at FROM agent_runs "
             "WHERE user_id=$1 ORDER BY created_at DESC LIMIT $2", c[0].user_id, max(1, min(limit, 100)))
@@ -145,6 +156,7 @@ def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
 
     @r.get("/agent/runs/{run_id}")
     async def run(run_id: str, c: C):
+        """Return one run with its steps; first finishes it as interrupted if its process died."""
         who, _ = c
         try:
             u = uuid.UUID(run_id)
@@ -164,11 +176,13 @@ def build_agent_router(db: Database, llm: LLMProvider) -> APIRouter:
 
 
 def create_agent_app(db: Database | None = None, llm: LLMProvider | None = None, manage_db: bool = True) -> FastAPI:
+    """Stand-alone agent service (used by the agent container in Docker Compose)."""
     db = db or Database()
     llm = llm or NvidiaLLM(get_settings())
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        """Open the database, recover runs left over from a crash, close on shutdown."""
         if manage_db:
             await db.start()
         await recover_stale_runs(db)
@@ -182,15 +196,18 @@ def create_agent_app(db: Database | None = None, llm: LLMProvider | None = None,
 
     @app.get("/health")
     async def health():
+        """Liveness probe."""
         return {"status": "ok", "model": llm.model}
 
     @app.get("/ready")
     async def ready():
+        """Readiness probe: 200 only when the database answers."""
         ok = await db.healthy()
         return JSONResponse({"status": "ready" if ok else "not_ready"}, status_code=200 if ok else 503)
 
     @app.get("/")
     async def index():
+        """Serve the web console."""
         return FileResponse(STATIC / "index.html")
 
     return app
