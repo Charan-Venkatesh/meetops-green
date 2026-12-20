@@ -73,7 +73,7 @@ async def test_google_login_creates_verified_user_with_working_session(db, alice
     who = await authenticate(db, res["token"])
     assert who.email == "real.person@gmail.com" and "appointments:write" in who.scopes
     stored = await db.rw.fetchval("SELECT refresh_token_enc FROM user_connectors WHERE user_id=$1", res["user_id"])
-    assert "RT" != stored and "RT" not in stored            # encrypted at rest
+    assert stored != "RT" and stored.startswith("gAAAA")   # Fernet token, not the plaintext (a substring check on random base64 is flaky)
     assert res["gmail"] and await login_has_gmail(db, res["user_id"])        # invites will be sent AS this user
 
 
