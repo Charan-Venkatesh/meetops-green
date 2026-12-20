@@ -5,7 +5,7 @@ An autonomous appointment-scheduling service. You say "Book a team sync tomorrow
 
 | | |
 |---|---|
-| Repository | https://github.com/Charan-Venkatesh/meetops |
+| Repository | https://github.com/Charan-Venkatesh/meetops-green |
 | Console (UI) | https://meetops-console.amplify.app |
 | REST API docs | https://j1dois3q5m.execute-api.ap-southeast-2.amazonaws.com/docs |
 | MCP endpoint (streamable HTTP, bearer token) | https://j1dois3q5m.execute-api.ap-southeast-2.amazonaws.com/mcp |

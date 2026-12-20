@@ -26,7 +26,7 @@ Problem Statement 2.1 - **Dual Interface Agentic Service (API and MCP)**. This f
 
 | # | Deliverable | Status | Where |
 |---|---|---|---|
-| D1 | GitHub repository: production-ready MCP server and agent runtime, with execution instructions | Done | github.com/Charan-Venkatesh/meetops (private). `README.md` quick start, `docs/` |
+| D1 | GitHub repository: production-ready MCP server and agent runtime, with execution instructions | Done | github.com/Charan-Venkatesh/meetops-green (private). `README.md` quick start, `docs/` |
 | D2 | `docker-compose.yml` orchestrating DB, MCP server and agent interface, with setup documentation | Done | `docker-compose.yml`, README "Quick start", CI-proven |
 | D3 | End-to-end evaluation scripts: successful tool invocations, database query execution, error-handling paths | Done | `evaluations/run.py` (13 scenarios). Deterministic mode and live-model mode both pass 13 of 13. Reports in `evaluations/report-mock.md` and `report-live.md` |
 | D4 | Public deployed URL of the API and MCP server endpoints | Done | See below |
