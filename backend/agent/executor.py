@@ -90,12 +90,14 @@ def failure_message(base: str, confirmed: list[str], unknown: list[str], retry: 
 
 
 def to_openai_tools(mcp_tools) -> list[dict]:
+    """Convert MCP tool definitions to the function-calling format the model expects."""
     return [{"type": "function", "function": {"name": t.name, "description": t.description or "",
                                               "parameters": t.inputSchema or {"type": "object", "properties": {}}}}
             for t in mcp_tools]
 
 
 class AgentExecutor:
+    """The agent loop: discovers MCP tools, lets the model call them, and records every step."""
     def __init__(self, db: Database, llm: LLMProvider, settings: Settings | None = None, mcp_url: str | None = None):
         self.db, self.llm = db, llm
         self.s = settings or get_settings()
@@ -104,6 +106,7 @@ class AgentExecutor:
 
     # -------------------------------------------------------------- persistence helpers
     async def _step(self, run_id, n, kind, *, tool=None, args=None, result=None, summary=None, is_error=False, ms=None):
+        """Record one step of a run and refresh the run's heartbeat."""
         await self.db.rw.execute(
             "INSERT INTO agent_steps(run_id, step_no, kind, tool_name, arguments, result, summary, is_error, duration_ms) "
             "VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", run_id, n, kind, tool,
@@ -113,6 +116,7 @@ class AgentExecutor:
 
     @staticmethod
     def _update_state(state: dict, tool: str, payload) -> dict:
+        """Remember the last meeting touched so follow-ups like 'move it' resolve."""
         if not isinstance(payload, dict):
             return state
         if payload.get("id") and "members" in payload and "title" in payload:       # an appointment
@@ -141,16 +145,19 @@ class AgentExecutor:
 
     async def chat(self, who: Principal, token: str, message: str, conversation_id: str | None = None,
                    run_id: uuid.UUID | None = None) -> dict:
+        """Synchronous convenience: start_run followed by execute."""
         t0 = time.monotonic()
         cid, state, run_id = await self.start_run(who, message, conversation_id, run_id)
         return await self.execute(who, token, message, cid, state, run_id, t0)
 
     async def _outcomes(self, run_id) -> tuple[list[str], list[str]]:
+        """Confirmed and unknown changes of a run, read from its persisted steps."""
         rows = await self.db.rw.fetch("SELECT kind, tool_name, result, is_error FROM agent_steps WHERE run_id=$1 ORDER BY id", run_id)
         return outcomes_from_steps([dict(r) for r in rows])
 
     async def execute(self, who: Principal, token: str, message: str, cid: str, state: dict, run_id: uuid.UUID,
                       t0: float | None = None) -> dict:
+        """Run the loop within the step and time limits; always finishes the run row with an accurate status and answer."""
         t0 = t0 or time.monotonic()
         status, answer, steps_used, tools_called = "failed", "", 0, []
         step_no = 0
@@ -225,10 +232,12 @@ class AgentExecutor:
 
     # -------------------------------------------------------------- one tool call
     async def _run_tool(self, session, run_id, step_no, c, tools, state, messages) -> int:
+        """Execute one tool call through MCP, record it, and feed the (untrusted) result back to the model."""
         known = {t["function"]["name"] for t in tools}
         step_no += 1
 
         def feed(payload: str):
+            """Append a tool result to the model's messages, wrapped and length-limited as untrusted data."""
             messages.append({"role": "tool", "tool_call_id": c.id,
                              "content": f'<tool_result name="{c.name}" untrusted="true">{payload[:MAX_RESULT_CHARS]}</tool_result>'})
 

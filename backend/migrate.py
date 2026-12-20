@@ -17,6 +17,7 @@ MIGRATIONS = pathlib.Path(__file__).resolve().parent.parent / "migrations"
 
 
 async def migrate(admin_url: str | None = None) -> list[str]:
+    """Apply every SQL file in migrations/ once, in order, using the admin connection; returns the names applied."""
     url = admin_url or get_settings().database_url_admin
     rw_pw = os.getenv("APP_RW_PASSWORD", "app_rw_pw")
     ro_pw = os.getenv("APP_RO_PASSWORD", "app_ro_pw")

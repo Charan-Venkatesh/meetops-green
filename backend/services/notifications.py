@@ -24,10 +24,12 @@ MAX_ATTEMPTS = 5
 
 
 def _fmt(d: dt.datetime) -> str:
+    """UTC timestamp in iCalendar format (YYYYMMDDTHHMMSSZ)."""
     return d.astimezone(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
 def _esc(s: str) -> str:
+    """Escape text for an iCalendar property value."""
     return s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
 
 
@@ -51,6 +53,7 @@ def build_ics(m: dict, attendee_email: str, sequence: int, method: str, sender: 
 
 
 def _local(d: dt.datetime, tz: str) -> dt.datetime:
+    """Convert to the recipient's time zone, falling back to UTC for an unknown zone name."""
     try:
         return d.astimezone(ZoneInfo(tz))
     except Exception:
@@ -65,6 +68,7 @@ def _when(m: dict, tz: str) -> tuple[str, str]:
 
 
 def _subject(kind: str, m: dict, tz: str) -> str:
+    """Subject line for an invite, update or cancel message in the recipient's local time."""
     s = _local(m["start_at"], tz)
     short = f"{s:%a} {s.day} {s:%b}, " + f"{s:%I:%M %p %Z}".lstrip("0")
     return {"invite": f"Invitation: {m['title']} - {short} (with {m['organizer_name']})",
@@ -74,6 +78,7 @@ def _subject(kind: str, m: dict, tz: str) -> str:
 
 def build_message(row, m: dict, sender: str, recipient: dict | None = None,
                   attendees: list[str] | None = None) -> EmailMessage:
+    """Build the e-mail (plain text, HTML and an .ics attachment) for one outbox row."""
     kind = row["kind"]
     method = "CANCEL" if kind == "cancel" else "REQUEST"
     recipient = recipient or {}
@@ -133,6 +138,7 @@ def build_message(row, m: dict, sender: str, recipient: dict | None = None,
 
 
 class OutboxWorker:
+    """Background worker that delivers queued notifications with retry, backoff and a dead-letter state."""
     def __init__(self, db: Database, settings: Settings | None = None):
         self.db, self.s = db, settings or get_settings()
         self._task: asyncio.Task | None = None
@@ -141,6 +147,7 @@ class OutboxWorker:
         self.login = GoogleLogin(db, self.s)
 
     async def _send(self, msg: EmailMessage) -> None:
+        """Deliver one message through the configured backend (SMTP, Resend or SES)."""
         if self.s.email_backend == "resend":           # Resend HTTPS API: any recipient once the sending domain is verified
             await self._send_resend(msg)
             return
@@ -152,6 +159,7 @@ class OutboxWorker:
                               start_tls=self.s.smtp_starttls, timeout=15)
 
     async def _send_resend(self, msg: EmailMessage) -> None:
+        """Send through the Resend HTTPS API."""
         import base64
         import httpx
         if not self.s.resend_api_key or not self.s.resend_from:
@@ -171,6 +179,7 @@ class OutboxWorker:
             raise RuntimeError(f"Resend rejected the email ({r.status_code}): {r.text[:200]}")
 
     def _send_ses(self, msg: EmailMessage) -> None:
+        """Send through Amazon SES; blocking, so it is run in a worker thread."""
         import boto3
         boto3.client("sesv2", region_name=self.s.ses_region).send_email(
             FromEmailAddress=self.s.sender_email, Destination={"ToAddresses": [msg["To"]]},
@@ -195,6 +204,7 @@ class OutboxWorker:
         return True
 
     async def process_once(self, batch: int = 10) -> int:
+        """Claim up to `batch` pending rows (FOR UPDATE SKIP LOCKED), deliver them, and record sent or retry; returns how many were handled."""
         n = 0
         async with self.db.rw.acquire() as c, c.transaction():
             rows = await c.fetch(
@@ -236,6 +246,7 @@ class OutboxWorker:
         return n
 
     async def _loop(self) -> None:
+        """Poll the outbox forever, sleeping when it is empty and surviving individual errors."""
         while True:
             try:
                 if await self.process_once() == 0:
@@ -247,9 +258,11 @@ class OutboxWorker:
                 await asyncio.sleep(5)
 
     def start(self) -> None:
+        """Start the polling loop as a background task."""
         self._task = asyncio.create_task(self._loop())
 
     async def stop(self) -> None:
+        """Cancel the polling loop and wait for it to end."""
         if self._task:
             self._task.cancel()
             try:

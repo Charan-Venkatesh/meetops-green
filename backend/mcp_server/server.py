@@ -28,6 +28,7 @@ class BearerAuthMiddleware:
     """Pure ASGI middleware: authenticates /mcp requests and stores the Principal for tool handlers."""
 
     def __init__(self, app, db: Database):
+        """Wrap the MCP app so every request must carry a valid bearer token."""
         self.app, self.db = app, db
 
     async def __call__(self, scope, receive, send):
@@ -47,6 +48,7 @@ class BearerAuthMiddleware:
 
 
 def _who() -> Principal:
+    """The authenticated caller of the current MCP request."""
     p = _principal.get()
     if p is None:
         raise ToolError("unauthenticated: missing bearer token")
@@ -62,6 +64,7 @@ async def _run(coro):
 
 
 def build_mcp(db: Database) -> FastMCP:
+    """Create the MCP server and register its tools; each tool calls the same service layer as the REST API."""
     appts, reports = AppointmentService(db), ReportService(db)
     mcp = FastMCP(
         "meetops", stateless_http=True, json_response=True, streamable_http_path="/mcp",
@@ -71,6 +74,7 @@ def build_mcp(db: Database) -> FastMCP:
 
     @mcp.custom_route("/health", methods=["GET"])
     async def health(_):
+        """Liveness probe."""
         return PlainTextResponse("ok")
 
     @mcp.tool()
@@ -198,6 +202,7 @@ def create_mcp_app(db: Database | None = None, manage_db: bool = True):
 
     @asynccontextmanager
     async def lifespan(a):
+        """Open the database for the stand-alone MCP server and close it on shutdown."""
         if manage_db:
             await db.start()
         async with inner(a):

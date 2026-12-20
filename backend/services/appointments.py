@@ -29,6 +29,7 @@ WORK_START, WORK_END = 9, 18   # working hours (caller's timezone) for slot sugg
 
 
 def _norm_emails(emails: list[str] | None) -> list[str]:
+    """Lower-case, validate and de-duplicate e-mail addresses, keeping the original order."""
     out, seen = [], set()
     for e in emails or []:
         e = (e or "").strip().lower()
@@ -41,6 +42,7 @@ def _norm_emails(emails: list[str] | None) -> list[str]:
 
 
 class AppointmentService:
+    """The single scheduling service behind both REST and MCP: booking, changes, members, contacts, groups."""
     def __init__(self, db: Database, settings: Settings | None = None):
         self.db = db
         self.s = settings or get_settings()
@@ -48,6 +50,7 @@ class AppointmentService:
 
     # ------------------------------------------------------------------ helpers
     async def audit(self, user_id, action, decision, detail) -> None:
+        """Write one audit_log row; failures are swallowed so auditing never breaks a request."""
         try:
             await self.db.rw.execute(
                 "INSERT INTO audit_log(actor_user_id, action, decision, detail) VALUES($1,$2,$3,$4)",
@@ -57,9 +60,11 @@ class AppointmentService:
 
     @staticmethod
     def _new_join_url(base: str) -> str:
+        """Create an unguessable meeting link under the configured base URL."""
         return f"{base.rstrip('/')}/meetops-{secrets.token_urlsafe(9)}"
 
     async def _resolve_users(self, c, emails: list[str], actor: Principal) -> list[asyncpg.Record]:
+        """Look up the people for these e-mails that the caller may see (seeded users and their own contacts)."""
         # only seeded users and contacts the caller added are visible (other people's contacts stay private)
         rows = await c.fetch("SELECT id, name, email, timezone FROM users WHERE email = ANY($1::text[]) "
                              "AND "
@@ -71,6 +76,7 @@ class AppointmentService:
         return list(rows)
 
     async def _get_locked(self, c, meeting_id: int, actor: Principal, *, organizer_only: bool):
+        """Load a meeting with a row lock; non-members get NotFound and, if required, non-organizers get PermissionDenied."""
         m = await c.fetchrow("SELECT * FROM meetings WHERE id=$1 FOR UPDATE", meeting_id)
         is_member = m is not None and await c.fetchval(
             "SELECT 1 FROM meeting_members WHERE meeting_id=$1 AND user_id=$2", meeting_id, actor.user_id)
@@ -81,12 +87,14 @@ class AppointmentService:
         return m
 
     async def _members(self, c, meeting_id: int) -> list[dict]:
+        """List a meeting's members with their roles."""
         rows = await c.fetch(
             "SELECT u.id, u.name, u.email, mm.role FROM meeting_members mm JOIN users u ON u.id=mm.user_id "
             "WHERE mm.meeting_id=$1 ORDER BY mm.role DESC, u.name", meeting_id)
         return [dict(r) for r in rows]
 
     def _view(self, m, members: list[dict], tz: str, **extra) -> dict:
+        """Build the API representation of a meeting: UTC and local times, members and version."""
         return {
             "id": m["id"], "title": m["title"], "status": m["status"],
             "start_at": m["start_at"].isoformat(), "end_at": m["end_at"].isoformat(),
@@ -114,12 +122,14 @@ class AppointmentService:
 
     @staticmethod
     async def _enqueue(c, meeting_id: int, emails: list[str], kind: str, seq: int) -> None:
+        """Add outbox rows for the recipients inside the caller's transaction, so the booking and its mail commit together."""
         for e in emails:
             await c.execute(
                 "INSERT INTO notification_outbox(meeting_id, recipient_email, kind, ics_sequence) VALUES($1,$2,$3,$4)",
                 meeting_id, e, kind, seq)
 
     def _validate_window(self, start: dt.datetime, end: dt.datetime) -> None:
+        """Reject windows that end before they start, exceed eight hours or start in the past."""
         now = dt.datetime.now(dt.timezone.utc)
         if end <= start:
             raise ValidationError("end time must be after start time")
@@ -143,6 +153,7 @@ class AppointmentService:
     # ------------------------------------------------------------------ availability
     async def _free_slots(self, c, user_ids: list[int], win_start, win_end, minutes: int,
                           tz_name: str, limit: int, extra_busy=()) -> list[dict]:
+        """Find up to `limit` weekday working-hour slots of the given length that avoid everyone's busy time."""
         rows = await c.fetch(
             "SELECT lower(slot) AS s, upper(slot) AS e FROM member_slots "
             "WHERE user_id = ANY($1::int[]) AND slot && tstzrange($2,$3,'[)') ORDER BY 1", user_ids, win_start, win_end)
@@ -167,6 +178,7 @@ class AppointmentService:
     @audited("availability.check")
     async def check_availability(self, actor: Principal, emails: list[str], window_start, window_end,
                                  duration_minutes: int = 30, max_results: int = 3) -> dict:
+        """Suggest free slots for the listed people inside a window; read-only."""
         actor.require("appointments:read")
         if not 5 <= duration_minutes <= 480:
             raise ValidationError("duration_minutes must be between 5 and 480")
@@ -250,6 +262,7 @@ class AppointmentService:
     @audited("appointment.reschedule")
     async def reschedule(self, actor: Principal, meeting_id: int, new_start, new_end,
                          expected_version: int | None = None) -> dict:
+        """Move a meeting (organizer only): optimistic lock on expected_version, overlap rejected by the database, version bumped, update queued."""
         actor.require("appointments:write")
         start, end = to_utc(new_start, actor.timezone), to_utc(new_end, actor.timezone)
         self._validate_window(start, end)
@@ -277,6 +290,7 @@ class AppointmentService:
 
     @audited("appointment.cancel")
     async def cancel(self, actor: Principal, meeting_id: int, reason: str | None = None) -> dict:
+        """Cancel a meeting (organizer only), free every member's time and queue cancellations; repeating it is harmless."""
         actor.require("appointments:write")
         async with self.db.rw.acquire() as c, c.transaction():
             m = await self._get_locked(c, meeting_id, actor, organizer_only=True)
@@ -293,6 +307,7 @@ class AppointmentService:
 
     @audited("appointment.add_members")
     async def add_members(self, actor: Principal, meeting_id: int, emails: list[str]) -> dict:
+        """Add people to an existing meeting; fails as a whole if anyone is busy."""
         actor.require("appointments:write")
         emails = _norm_emails(emails)
         if not emails:
@@ -323,6 +338,7 @@ class AppointmentService:
 
     @audited("appointment.remove_members")
     async def remove_members(self, actor: Principal, meeting_id: int, emails: list[str]) -> dict:
+        """Remove people from a meeting (the organizer cannot be removed) and notify them."""
         actor.require("appointments:write")
         emails = _norm_emails(emails)
         if not emails:
@@ -347,6 +363,7 @@ class AppointmentService:
     # ------------------------------------------------------------------ queries
     @audited("appointment.get")
     async def get(self, actor: Principal, meeting_id: int) -> dict:
+        """Return one meeting the caller belongs to."""
         actor.require("appointments:read")
         async with self.db.rw.acquire() as c:
             m = await c.fetchrow(
@@ -359,6 +376,7 @@ class AppointmentService:
     @audited("appointment.list")
     async def list(self, actor: Principal, window_start=None, window_end=None, status: str | None = None,
                    limit: int = 50) -> dict:
+        """List the caller's meetings, optionally filtered by time window and status."""
         actor.require("appointments:read")
         if status not in (None, "scheduled", "cancelled"):
             raise ValidationError("status must be 'scheduled' or 'cancelled'")
@@ -376,6 +394,7 @@ class AppointmentService:
 
     @audited("members.find")
     async def find_members(self, actor: Principal, query: str) -> dict:
+        """Search the people the caller may book by name or e-mail fragment."""
         actor.require("appointments:read")
         q = (query or "").strip()
         if not 1 <= len(q) <= 100:
@@ -436,10 +455,12 @@ class AppointmentService:
 
     @staticmethod
     async def _contact_count(c, user_id: int) -> int:
+        """Number of contacts the caller has (created contacts plus linked users)."""
         return await c.fetchval("SELECT (SELECT count(*) FROM users WHERE created_by=$1 AND removed_at IS NULL AND NOT self_registered)"
                                 " + (SELECT count(*) FROM user_links WHERE owner_id=$1)", user_id)
 
     async def list_contacts(self, actor: Principal) -> dict:
+        """The caller's contacts."""
         actor.require("appointments:read")
         rows = await self.db.rw.fetch(
             "SELECT id, name, email, timezone FROM users WHERE (created_by=$1 AND removed_at IS NULL AND NOT self_registered) "
@@ -448,6 +469,7 @@ class AppointmentService:
 
     @audited("contact.remove")
     async def remove_contact(self, actor: Principal, email: str) -> dict:
+        """Remove a contact the caller added or linked."""
         actor.require("appointments:write")
         (addr,) = _norm_emails([email])
         async with self.db.rw.acquire() as c, c.transaction():
@@ -490,12 +512,14 @@ class AppointmentService:
 
     @staticmethod
     def _group_name(name: str) -> str:
+        """Validate and trim a group name (1 to 80 characters)."""
         name = (name or "").strip()
         if not 1 <= len(name) <= 80:
             raise ValidationError("group name must be 1-80 characters")
         return name
 
     async def _group_id(self, c, actor: Principal, name: str) -> int:
+        """Id of the caller's group with this name (case-insensitive) or NotFound."""
         gid = await c.fetchval("SELECT id FROM contact_groups WHERE owner_id=$1 AND lower(name)=lower($2)",
                                actor.user_id, self._group_name(name))
         if gid is None:
@@ -503,6 +527,7 @@ class AppointmentService:
         return gid
 
     async def _group_emails(self, actor: Principal, name: str) -> list[str]:
+        """E-mail addresses of a group's members."""
         async with self.db.rw.acquire() as c:
             gid = await self._group_id(c, actor, name)
             rows = await c.fetch("SELECT u.email FROM contact_group_members g JOIN users u ON u.id=g.user_id "
@@ -531,6 +556,7 @@ class AppointmentService:
 
     @audited("group.remove_members")
     async def remove_group_members(self, actor: Principal, name: str, emails: list[str]) -> dict:
+        """Remove contacts from a named group."""
         actor.require("appointments:write")
         addrs = _norm_emails(emails)
         async with self.db.rw.acquire() as c, c.transaction():
@@ -542,6 +568,7 @@ class AppointmentService:
 
     @audited("group.delete")
     async def delete_group(self, actor: Principal, name: str) -> dict:
+        """Delete a named group (its members stay as contacts)."""
         actor.require("appointments:write")
         async with self.db.rw.acquire() as c, c.transaction():
             gid = await self._group_id(c, actor, name)
@@ -549,6 +576,7 @@ class AppointmentService:
         return {"deleted": name}
 
     async def list_groups(self, actor: Principal) -> dict:
+        """The caller's groups with their members."""
         actor.require("appointments:read")
         rows = await self.db.rw.fetch(
             "SELECT g.id, g.name, coalesce(json_agg(json_build_object('name',u.name,'email',u.email) ORDER BY u.name) "

@@ -28,6 +28,7 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(
 
 
 def create_combined_app(db: Database | None = None, llm=None) -> FastAPI:
+    """Single-process app: REST, MCP, agent and console, plus the rate-limit, demo and origin guards."""
     db = db or Database()
     settings = get_settings()
     llm = llm or NvidiaLLM(settings)
@@ -37,6 +38,7 @@ def create_combined_app(db: Database | None = None, llm=None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        """Start the database, recover interrupted runs and start the outbox worker; stop them on shutdown."""
         await db.start()
         await recover_stale_runs(db)          # finish runs whose previous process was interrupted
         if settings.run_outbox_worker:
@@ -57,6 +59,7 @@ def create_combined_app(db: Database | None = None, llm=None) -> FastAPI:
 
     @app.middleware("http")
     async def per_ip_limit(request: Request, call_next):
+        """Rate-limit unauthenticated and expensive POSTs per client IP."""
         if limit and request.method == "POST" and request.url.path in ("/agent/chat", "/agent/transcribe"):
             xff = request.headers.get("x-forwarded-for", "")
             ip = xff.split(",")[-1].strip() if xff else (request.client.host if request.client else "?")   # rightmost = added by the trusted proxy
@@ -78,6 +81,7 @@ def create_combined_app(db: Database | None = None, llm=None) -> FastAPI:
 
     @app.middleware("http")
     async def demo_guard(request: Request, call_next):
+        """Refuse demo tokens when demos are switched off and enforce the daily demo agent quota."""
         auth = request.headers.get("authorization", "")
         if auth.lower().startswith("bearer demo-") and request.url.path not in ("/health", "/ready"):
             if not demo_enabled:
@@ -97,6 +101,7 @@ def create_combined_app(db: Database | None = None, llm=None) -> FastAPI:
 
     @app.middleware("http")
     async def origin_guard(request: Request, call_next):
+        """Reject requests that did not come through API Gateway (missing origin secret), except health checks."""
         if origin_secret and request.url.path not in ("/health", "/ready"):
             peer = request.client.host if request.client else ""
             if peer not in ("127.0.0.1", "::1") and not hmac.compare_digest(request.headers.get("x-origin-secret", ""), origin_secret):
@@ -111,15 +116,18 @@ def create_combined_app(db: Database | None = None, llm=None) -> FastAPI:
 
     @app.get("/health")
     async def health():
+        """Liveness probe."""
         return {"status": "ok", "llm_configured": bool(settings.nvidia_api_key), "model": settings.nvidia_model}
 
     @app.get("/ready")
     async def ready():
+        """Readiness probe: 200 only when the database answers."""
         ok = await db.healthy()
         return JSONResponse({"status": "ready" if ok else "not_ready"}, status_code=200 if ok else 503)
 
     @app.get("/")
     async def index():
+        """Serve the web console."""
         return FileResponse(STATIC / "index.html")
 
     app.mount("/", BearerAuthMiddleware(mcp_asgi, db))     # serves POST /mcp (bearer-authenticated)
@@ -127,6 +135,7 @@ def create_combined_app(db: Database | None = None, llm=None) -> FastAPI:
 
 
 def app_factory() -> FastAPI:
+    """Uvicorn factory: wires the agent to the in-process MCP endpoint and returns the combined app."""
     # MCP in the same process: agent talks to itself over HTTP unless MCP_URL says otherwise
     os.environ.setdefault("MCP_URL", f"http://127.0.0.1:{os.getenv('PORT', '8000')}/mcp")
     return create_combined_app()

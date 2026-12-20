@@ -8,6 +8,7 @@ from ..security.auth import Principal
 
 
 def system_prompt(who: Principal, state: dict) -> str:
+    """System prompt for the model: rules, the caller's local time and zone, and the last meeting in focus."""
     now = dt.datetime.now(dt.timezone.utc)
     local = now.astimezone(ZoneInfo(who.timezone))
     last = state.get("last_meeting")
